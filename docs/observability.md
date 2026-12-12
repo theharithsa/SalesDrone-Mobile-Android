@@ -49,6 +49,8 @@ Android 1.0.2 was exercised on an API 37 emulator. Firebase DebugView showed `sc
 
 The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. A clean build of the design preview produced an APK with zero requested permissions. Grail received native Android user actions, fixed-name business events, a signed-in synthetic email tag, a device tag and a successful authentication event. The three cold-start privacy phases passed on an API 37 emulator. A single credential-free, read-only request to the deployed session endpoint produced one traced HTTP 401 request for `/api/v1/me`. This check did not exercise an authenticated CRM save.
 
+During the 1.2 release walkthrough, Grail received named visits to Team, Lead worksheet and Import enquiries, as well as events with the device tag. The optimized app opened the Google credential provider on the test device. Production email tagging and an authenticated QA comment still need an enrolled account on a device.
+
 The frontend’s Settings API confirmed 100% RUM and 100% full-session replay, with replay on crash enabled in both Classic and Grail. A fresh native demo visit opened Today, Leads, Review and Tasks. The replay process recorded nonzero frame count, bytes and duration on the emulator. Visual playback in the Dynatrace console remains unverified.
 
 Use an isolated emulator and synthetic data. This query counts the different signals returned by the device. It reports only the kind of identity observed.
