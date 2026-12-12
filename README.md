@@ -6,11 +6,11 @@ The backend and database live in the [SalesDrone CRM repository](https://github.
 
 ## Review the design
 
-![SalesDrone Android screens showing a rep’s day, activity review and a lead timeline](design/android/SalesDrone-Android-design.png)
+![SalesDrone Android screens showing a rep’s day, lead activity and the floating navigation bar](design/android/SalesDrone-Android-design.png)
 
-[Watch the Android walkthrough](design/android/SalesDrone-Android-walkthrough.mp4)
+[Watch the Android walkthrough](design/android/SalesDrone-Android-walkthrough.mp4) · [See the navigation bar in light and dark appearance](design/android/SalesDrone-Android-navigation.png)
 
-To try the same interface on a computer, open [index.html](app/src/main/assets/preview/index.html) from a local checkout in a browser. A narrow window shows the phone layout. In **Review**, choose the shared message, select a lead, edit the comment and save it. The lead’s timeline shows your approved text.
+To try the same interface on a computer, open [index.html](app/src/main/assets/preview/index.html) from a local checkout in a browser. A narrow window shows the phone layout. The floating bar moves between **Today**, **Leads**, **Review** and **Tasks**. The selected icon expands to show its name. Open **Review**, choose the shared message, select a lead, edit the comment and save it. The lead’s timeline shows your approved text.
 
 To run the Android preview, open the repository in Android Studio, install Android SDK Platform 37.0 and run the `app` configuration on an Android 10 or newer emulator or device. The preview bundles its interface in a WebView and stores edits on the review device. Its manifest requests zero Android permissions.
 

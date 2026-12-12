@@ -187,20 +187,40 @@ function workspacePage() {
     <div class="setting">${icon('message')}<div class="fill"><strong>Messages</strong><small>Reps choose which text to share or paste into a comment.</small></div></div>`;
 }
 const names = {today:'Today', leads:'Leads', tasks:'Tasks', review:'Review', detail:'Lead', form:'Activity', access:'Call access', workspace:'Workspace'};
+const destinations = ['today', 'leads', 'review', 'tasks'];
+nav.innerHTML = `<div class="dock-track">${destinations.map(name =>
+  `<button class="navbtn" data-tab="${name}" aria-label="${names[name]}">${icon(name, 23)}<span class="dock-label" aria-hidden="true">${names[name]}</span></button>`
+).join('')}</div>`;
+const tabButtons = Array.from(nav.querySelectorAll('button'));
+
+function updateDock(tab, visible) {
+  nav.hidden = !visible;
+  screen.classList.toggle('with-dock', visible);
+  if (nav.dataset.active === tab) return;
+
+  const index = destinations.indexOf(tab);
+  nav.dataset.direction = index < destinations.indexOf(nav.dataset.active) ? 'left' : 'right';
+  nav.dataset.active = tab;
+  nav.style.setProperty('--left-share', index / destinations.length);
+  nav.style.setProperty('--right-share', (destinations.length - index - 1) / destinations.length);
+  for (const button of tabButtons) {
+    if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
+    else button.removeAttribute('aria-current');
+  }
+}
+
 function render() {
   const route = current();
   const sub = ['detail','form','workspace','access'].includes(route.name);
   const previous = historyStack.at(-2);
-  const tab = [...historyStack].reverse().find(r => ['today','leads','review','tasks'].includes(r.name)).name;
+  const tab = [...historyStack].reverse().find(r => destinations.includes(r.name)).name;
   bar.innerHTML = `${sub ? `<button data-back class="back" aria-label="Back to ${names[previous.name]}">${icon('back',21)} ${names[previous.name]}</button>` : '<div class="brand"><img src="mark.png" alt="">SalesDrone</div>'}
     ${['workspace','form','access'].includes(route.name) ? '' : '<button class="profile" aria-label="Open workspace" data-workspace><span>JD</span></button>'}`;
   const page = {today:todayPage,leads:leadsPage,review:reviewPage,tasks:tasksPage,detail:detailPage,form:formPage,access:accessPage,workspace:workspacePage}[route.name];
   screen.innerHTML = `<div class="page">${page(route)}</div>`;
-  nav.hidden = ['form','access'].includes(route.name);
-  nav.style.display = nav.hidden ? 'none' : '';
-  nav.innerHTML = ['today','leads','review','tasks'].map(name => `<button class="navbtn" data-tab="${name}" ${name===tab?'aria-current="page"':''}><span class="rail">${icon(name,21)}</span>${names[name]}</button>`).join('');
+  updateDock(tab, !['form','access'].includes(route.name));
   screen.scrollTop = route.scroll || 0;
-  screen.focus({preventScroll:true});
+  if (nav.hidden || !nav.contains(document.activeElement)) screen.focus({preventScroll:true});
 }
 document.addEventListener('click', event => {
   const button = event.target.closest('button');
