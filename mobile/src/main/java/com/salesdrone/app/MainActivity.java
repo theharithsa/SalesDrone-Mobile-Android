@@ -23,6 +23,7 @@ import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.LiveSession;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
+import com.salesdrone.app.telemetry.ProductAnalytics;
 import com.salesdrone.app.telemetry.Telemetry;
 import com.salesdrone.app.ui.SalesUi;
 import org.json.JSONObject;
@@ -147,6 +148,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         live.signOut();
         mode.edit().putBoolean("demo", true).apply();
         identifyCurrentUser();
+        ProductAnalytics.event(ProductAnalytics.Event.DEMO_STARTED, true);
         result.success(DemoWorkspace.profile());
     }
     @Override
@@ -223,6 +225,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         try {
             startActivityForResult(
                     new Intent(Intent.ACTION_DIAL, Uri.fromParts("tel", number, null)), DIAL);
+            ProductAnalytics.event(ProductAnalytics.Event.DIALER_OPENED, isDemo());
         } catch (ActivityNotFoundException | SecurityException e) {
             dialLead = null;
             toast("No dialer is available. You can still log a call.");
@@ -281,6 +284,16 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         super.onConfigurationChanged(config);
         if (ui != null)
             ui.onConfigurationChanged();
+    }
+    @Override
+    protected void onPostResume() {
+        super.onPostResume();
+        ui.setForeground(true);
+    }
+    @Override
+    protected void onPause() {
+        ui.setForeground(false);
+        super.onPause();
     }
     @Override
     protected void onSaveInstanceState(Bundle state) {
