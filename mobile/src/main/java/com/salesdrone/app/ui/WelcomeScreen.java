@@ -32,6 +32,7 @@ final class WelcomeScreen {
             String invitation,
             Runnable google,
             Runnable demo,
+            Runnable review,
             Runnable accept,
             Runnable signOut,
             Runnable diagnostics) {
@@ -119,10 +120,13 @@ final class WelcomeScreen {
                     w.text("Explore with fictional leads on this device.", 13, w.muted, false);
             local.setGravity(Gravity.CENTER);
             w.add(form, local, 6);
+            w.add(form, w.button("Open review workspace", false, review), 14);
+            w.add(form, w.text("Full admin access with local records, a simulated mailbox and offline insights.", 13, w.muted, false), 4);
         }
         Button link = w.button("Usage diagnostics", false, diagnostics);
         w.clickable(link, w.paper, 12, false, diagnostics);
         w.add(form, link, 12);
+        w.add(form, w.button("Privacy & data", false, () -> PrivacyScreen.open(w)), 4);
         if (!entered && ValueAnimator.areAnimatorsEnabled()) {
             reveal(art, 0);
             reveal(form, 65);

@@ -40,7 +40,9 @@ Settings use the signed-in member’s permissions to show the personal and admin
 
 The illustrated sign-in adapts to portrait and wide windows. Four primary destinations share a rounded navigation bar on phones and a navigation rail on wider screens. The sign-in, workspace navigation and lead panels use Android motion settings. The launcher provides adaptive and monochrome icons. [Release walkthrough](../design/android/SalesDrone-1.3-native-review.mp4)
 
-The app uses Android form controls, account selection, dialogs, date pickers and system file selection. Workbook parsing and Excel generation run on the device. The sample workspace supports local reports and workbook previews. Server-side import commits, administration, workspace email and push messaging require a signed-in member with suitable permissions.
+The app uses Android form controls, account selection, dialogs, date pickers and system file selection. Workbook parsing and Excel generation run on the device. The short demo supports local reports and workbook previews. In 1.3.1, **Open review workspace** makes the Admin screens available with fictional device-local data, including import commits, attachments, email, scoring and settings. Production workspaces use the member’s real permissions and configured services.
+
+The 1.3.1 release walkthrough shows a saved lead comment surviving an app restart, followed by a locally delivered email reply. The device suite passed 36 tests and skipped three conditional identity and telemetry checks. [Review workspace recording](../design/android/SalesDrone-1.3.1-review-workspace.mp4)
 
 On an Android 17 emulator a synthetic member opened all 25 workspace destinations and lead-tool sections against an isolated instance of the SalesDrone API. Integration checks exercised comment correction, archiving and restoring a lead, field reordering, custom fields, dashboard grouping, and sending and replying to workspace email through a test mail provider. A CSV import preserved the lead and its comment, and an Excel export reopened with both lead records and their versions.
 

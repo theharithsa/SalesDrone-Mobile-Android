@@ -89,7 +89,7 @@ public final class NativeWorkspace {
         mail = new WorkspaceMail(this);
         imports = new WorkspaceImports(this);
         research = new WorkspaceResearch(this);
-        crumb.setText(host.demo ? "Demo workspace" : "SalesDrone");
+        crumb.setText(host.isReview() ? "Review workspace" : host.demo ? "Demo workspace" : "SalesDrone");
     }
 
     public void resumeVerified() {
@@ -197,7 +197,7 @@ public final class NativeWorkspace {
         progress.setVisibility(View.INVISIBLE);
         if (travel != 0) scroll.scrollTo(0, 0);
         crumb.setText(
-                pages.size() > 1 ? host.tool.title : (host.demo ? "Demo workspace" : "SalesDrone"));
+                host.isReview() ? "Review workspace · On this device" : pages.size() > 1 ? host.tool.title : (host.demo ? "Demo workspace" : "SalesDrone"));
         var heading = w.heading(title);
         w.add(content, heading, 8);
         if (travel != 0) {
@@ -427,11 +427,12 @@ public final class NativeWorkspace {
 
     private void request(String method, String path, JSONObject body, Consumer<JSONObject> done) {
         boolean write = !method.equals("GET");
+        boolean oneTimeToken = method.equals("POST") && path.equals("/personal-access-tokens");
         if (write && writing) return;
         final int current = page;
         String signature = method + " " + path + " " + body;
         String key =
-                write
+                write && !oneTimeToken
                         ? pendingKeys.computeIfAbsent(signature, x -> UUID.randomUUID().toString())
                         : null;
         if (write) writing = true;

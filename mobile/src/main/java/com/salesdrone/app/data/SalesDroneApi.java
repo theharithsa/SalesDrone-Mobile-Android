@@ -38,6 +38,19 @@ public final class SalesDroneApi implements WorkspaceApi {
     private final Uri base;
     private final Connections connections;
     private final Authorization auth;
+    interface LocalTransport {
+        byte[] request(String method, Uri uri, byte[] bytes, String contentType, String key) throws ApiError;
+    }
+    private final LocalTransport local;
+    private final java.util.function.BooleanSupplier current;
+
+    SalesDroneApi(java.util.function.BooleanSupplier current, LocalTransport local) {
+        this.base = Uri.parse("review://local");
+        this.current = current;
+        this.local = local;
+        this.auth = null;
+        this.connections = null;
+    }
 
     SalesDroneApi(String projectId, Authorization auth) {
         this(projectId, auth, url -> (HttpURLConnection) url.openConnection());
@@ -48,6 +61,8 @@ public final class SalesDroneApi implements WorkspaceApi {
         if (!projectId.matches("[a-z][a-z0-9-]{4,28}[a-z0-9]")) throw new IllegalArgumentException("Invalid Firebase project.");
         this.base = Uri.parse("https://" + projectId + ".firebaseapp.com/api/v1");
         this.auth = auth;
+        this.current = auth::current;
+        this.local = null;
     }
 
     private Uri.Builder path(String... segments) {
@@ -228,22 +243,27 @@ public final class SalesDroneApi implements WorkspaceApi {
         NETWORK.execute(() -> {
             try {
                 T response;
-                String[] tokens = tokensForRequest(false);
-                try {
-                    response = send(method, url, bytes, contentType, key, tokens, decoder);
-                } catch (ApiError err) {
-                    // The server rejects invalid tokens in middleware before processing the write.
-                    if (!(err.status == 401 && err.code.equals("UNAUTHENTICATED")) &&
-                            !(err.status == 403 && err.code.equals("APP_CHECK"))) throw err;
-                    response = send(method, url, bytes, contentType, key, tokensForRequest(true), decoder);
+                if (!current.getAsBoolean()) throw LiveSession.changed();
+                if (local != null) {
+                    try { response = decoder.read(local.request(method, route.build(), bytes, contentType, key)); }
+                    catch (JSONException malformed) { throw new ApiError(0, "REVIEW_RESPONSE", "Could not read the local workspace response."); }
+                } else {
+                    String[] tokens = tokensForRequest(false);
+                    try {
+                        response = send(method, url, bytes, contentType, key, tokens, decoder);
+                    } catch (ApiError err) {
+                        if (!(err.status == 401 && err.code.equals("UNAUTHENTICATED")) &&
+                                !(err.status == 403 && err.code.equals("APP_CHECK"))) throw err;
+                        response = send(method, url, bytes, contentType, key, tokensForRequest(true), decoder);
+                    }
                 }
                 T value = response;
                 MAIN.post(() -> {
-                    if (auth.current()) result.success(value);
+                    if (current.getAsBoolean()) result.success(value);
                     else result.failure(LiveSession.changed());
                 });
             } catch (ApiError error) {
-                MAIN.post(() -> result.failure(auth.current() ? error : LiveSession.changed()));
+                MAIN.post(() -> result.failure(current.getAsBoolean() ? error : LiveSession.changed()));
             }
         });
     }

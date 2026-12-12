@@ -64,6 +64,19 @@ public class ProductAnalyticsTest {
         assertParameters(0, "workspace_mode", "live");
     }
 
+    @Test public void reviewEventsKeepTheirWorkspaceAndDropPendingWritesOnExit() {
+        events.allow(true);
+        events.reviewWorkspace(true);
+        events.record(ProductAnalytics.Event.COMMENT_SAVED, false);
+        var pending = events.begin(ProductAnalytics.Event.LEAD_UPDATED, false);
+        events.reviewWorkspace(false);
+        pending.success();
+        events.record(ProductAnalytics.Event.LEAD_SEARCHED, true);
+        assertEquals(Arrays.asList("comment_saved", "lead_searched"), names);
+        assertParameters(0, "workspace_mode", "review");
+        assertParameters(1, "workspace_mode", "demo");
+    }
+
     private void assertParameters(int index, String... keyValues) {
         Bundle actual = parameters.get(index);
         HashSet<String> expectedKeys = new HashSet<>();

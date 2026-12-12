@@ -52,6 +52,17 @@ public final class ReminderPush extends FirebaseMessagingService {
                                 NotificationManager.IMPORTANCE_DEFAULT));
     }
 
+    static void reviewNotification(Context context, String message) {
+        if (!context.getSharedPreferences("workspace-mode", Context.MODE_PRIVATE).getBoolean("review", false)) return;
+        if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED) return;
+        channel(context);
+        var notice = new Notification.Builder(context, CHANNEL)
+                .setSmallIcon(R.drawable.ui_notification).setContentTitle("SalesDrone review workspace")
+                .setContentText(message).setVisibility(Notification.VISIBILITY_PRIVATE).setAutoCancel(true).build();
+        context.getSystemService(NotificationManager.class).notify("review", 2, notice);
+    }
+
     static void register(Context c, SalesDroneApi api, Result<JSONObject> result) {
         String account = uid();
         if (account.isEmpty() || !enabled(c)) {

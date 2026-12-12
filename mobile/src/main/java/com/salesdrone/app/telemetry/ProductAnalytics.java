@@ -36,6 +36,7 @@ public final class ProductAnalytics {
 
     private static FirebaseAnalytics sdk;
     private static final Events events = new Events((name, params) -> sdk.logEvent(name, params));
+    public static void reviewWorkspace(boolean active) { events.reviewWorkspace(active); }
 
     private ProductAnalytics() {}
 
@@ -96,6 +97,7 @@ public final class ProductAnalytics {
     static final class Events {
         private final BiConsumer<String, Bundle> send;
         private boolean allowed;
+        private boolean reviewing;
         private long epoch;
 
         Events(BiConsumer<String, Bundle> send) { this.send = send; }
@@ -107,18 +109,23 @@ public final class ProductAnalytics {
 
         synchronized void invalidatePending() { epoch++; }
 
+        synchronized void reviewWorkspace(boolean active) {
+            if (reviewing != active) epoch++;
+            reviewing = active;
+        }
+
         synchronized Completion begin(Event event, boolean demo) {
             return new Completion(this, allowed ? epoch : -1, event, demo);
         }
 
         synchronized void record(Event event, boolean demo) {
-            if (allowed) send.accept(event.name().toLowerCase(Locale.ROOT), parameters(demo));
+            if (allowed) send.accept(event.name().toLowerCase(Locale.ROOT), workspaceParameters(demo));
         }
 
         synchronized void screen(Screen screen, boolean demo) { screen(screen, demo, "MainActivity"); }
         synchronized void screen(Screen screen, boolean demo, String screenClass) {
             if (!allowed) return;
-            Bundle params = parameters(demo);
+            Bundle params = workspaceParameters(demo);
             params.putString(FirebaseAnalytics.Param.SCREEN_NAME, screen.name().toLowerCase(Locale.ROOT));
             params.putString(FirebaseAnalytics.Param.SCREEN_CLASS, screenClass);
             send.accept(FirebaseAnalytics.Event.SCREEN_VIEW, params);
@@ -126,23 +133,27 @@ public final class ProductAnalytics {
 
         synchronized void googleLogin() {
             if (!allowed) return;
-            Bundle params = parameters(false);
+            Bundle params = parameters("live");
             params.putString(FirebaseAnalytics.Param.METHOD, "google");
             send.accept(FirebaseAnalytics.Event.LOGIN, params);
         }
 
         synchronized void apiResponse(Telemetry.Operation operation, int status) {
             if (!allowed) return;
-            Bundle params = parameters(false);
+            Bundle params = parameters("live");
             params.putString("crm_operation", operation.name);
             String responseClass = status >= 100 && status < 600 ? (status / 100) + "xx" : "transport_failure";
             params.putString("response_class", responseClass);
             send.accept("crm_api_response", params);
         }
 
-        private static Bundle parameters(boolean demo) {
+        private Bundle workspaceParameters(boolean demo) {
+            return parameters(reviewing ? "review" : demo ? "demo" : "live");
+        }
+
+        private static Bundle parameters(String workspace) {
             Bundle params = new Bundle();
-            params.putString("workspace_mode", demo ? "demo" : "live");
+            params.putString("workspace_mode", workspace);
             return params;
         }
     }
