@@ -23,6 +23,26 @@ The SDK user tag is the current signed-in rep’s email. Signed-out and sample s
 
 The API client never adds token contents, request or response bodies, message text, free-form comments, call metadata, search strings or actual record IDs to these event properties. For each live request the client asks the SDK for W3C trace context, forwards it to the approved HTTPS API origin, and attaches the outgoing traceparent to the sanitized HTTP event. Pending operations are discarded when the user changes identity or disables diagnostics. [Network monitoring](https://docs.dynatrace.com/latest/observe/mobile/android/06-web-request-performance) · [Grail action names](https://docs.dynatrace.com/latest/observe/mobile/android/10-user-actions)
 
+## Google Analytics for Firebase
+
+The native Android build uses the Android data stream for `com.salesdrone.app` in the existing `sales-drone-avinya` GA4 property. Configure the registered Android client in `mobile/google-services.json`. A checkout without this local file can still run the device-local demo. The existing Usage diagnostics preference controls Firebase Analytics collection across app restarts.
+
+| Events | When the app sends them |
+| --- | --- |
+| `screen_view` | A native screen opens, including back navigation. Screen names come from a fixed list. |
+| `login`, `demo_started` | Google authentication succeeds, or the user enters the fictional demo workspace. The Google login method is `google`. |
+| `lead_searched`, `dialer_opened`, `shared_message_reviewed` | A rep submits a nonempty search, opens the system dialer, or opens a shared message for review. |
+| `lead_created`, `lead_updated` | The active workspace confirms a lead creation or edit. |
+| `comment_saved`, `call_logged` | The workspace confirms that the reviewed note or call was saved. |
+| `task_created`, `task_completed`, `task_reopened` | The workspace confirms the corresponding task change. |
+| `crm_api_response` | A supported live CRM request finishes. `crm_operation` identifies the operation, such as `lead.activity.add`. `response_class` groups HTTP statuses such as `2xx` and `4xx`, or records `transport_failure` when no status is available. |
+
+The GA4 property has event-scoped custom dimensions for `workspace_mode`, `crm_operation`, and `response_class`. App-defined events include `workspace_mode`. Filter on `live` for rep workflows or `demo` for the sample. The app sends fixed analytics labels and keeps CRM text, search terms, record identifiers, phone numbers and emails out of GA4 event parameters. Firebase also records standard app lifecycle events. [Firebase event logging](https://firebase.google.com/docs/analytics/android/events)
+
+To inspect a development device in Firebase Analytics DebugView, run `adb shell setprop debug.firebase.analytics.app com.salesdrone.app` and relaunch the app. Exercise a workflow and inspect the event parameters. End the debug session with `adb shell setprop debug.firebase.analytics.app .none.`. [Firebase DebugView](https://firebase.google.com/docs/analytics/debugview)
+
+Android 1.0.2 was exercised on an API 37 emulator. Firebase DebugView showed `screen_view` and `comment_saved`. On the device, two successful demo saves produced two `comment_saved` events. A rejected comment produced none. The SDK also recorded the lead and task workflows, a dialer launch, and one `crm_api_response` for a read-only session request with `workspace_mode=live` and `response_class=4xx`. Turning off Usage diagnostics stopped screen events across a process restart. Turning it back on resumed them.
+
 ## Verification
 
 The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. A clean build of the design preview produced an APK with zero requested permissions. Grail received native Android user actions, fixed-name business events, a signed-in synthetic email tag, a device tag and a successful authentication event. The three cold-start privacy phases passed on an API 37 emulator. A single credential-free, read-only request to the deployed session endpoint produced one traced HTTP 401 request for `/api/v1/me`. This check did not exercise an authenticated CRM save.

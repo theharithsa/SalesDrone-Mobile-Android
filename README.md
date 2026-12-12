@@ -36,7 +36,7 @@ The regular app processes selected share text and requests no SMS or call-log pe
 
 ## Monitoring
 
-Dynatrace Android OneAgent monitors the native app. Usage monitoring and Session Replay start enabled on a new installation. Workspace settings let a rep turn sharing off. The app identifies a signed-in rep by their Firebase email and uses an app-scoped device identifier when signed out. [Observability implementation and verification](docs/observability.md)
+Google Analytics for Firebase measures screen visits, sign-in, and lead, call, comment and task workflows in the Android app. Product events include the workspace mode so reports can distinguish demo and live use. Dynatrace captures performance, traced requests, crash reports and masked Session Replay. Its user tag is the Firebase email for a signed-in rep or an app-scoped device identifier when signed out. The **Usage diagnostics** switch starts enabled and controls both services. [Event definitions and verification](docs/observability.md)
 
 ## Design and source
 

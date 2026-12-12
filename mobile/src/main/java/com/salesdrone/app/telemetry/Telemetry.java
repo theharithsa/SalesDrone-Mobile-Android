@@ -85,6 +85,7 @@ public final class Telemetry {
     private static void applyConsent(boolean enabled) {
         generation++;
         loginEpoch++;
+        ProductAnalytics.applyConsent(enabled);
         if (sharing && !enabled) {
             Dynatrace.identifyUser(null);
             Dynatrace.endVisit();
@@ -113,6 +114,7 @@ public final class Telemetry {
         // Firebase can notify its account listener before completing the sign-in task.
         // Only the expected transition from device to account may continue that attempt.
         if (!deviceTag.equals(identity)) loginEpoch++;
+        ProductAnalytics.invalidatePending();
         generation++;
         if (sharing) {
             Dynatrace.identifyUser(null);
@@ -124,6 +126,7 @@ public final class Telemetry {
 
     public static synchronized void clearSession() {
         loginEpoch++;
+        ProductAnalytics.invalidatePending();
         if (app != null) identity(app, null);
     }
 
@@ -172,13 +175,14 @@ public final class Telemetry {
                     fields.put("outcome", succeeded ? "success" : "failure");
                     fields.put("duration_ms", SystemClock.elapsedRealtime() - start);
                 } catch (JSONException ignored) { return false; }
+                if (succeeded) ProductAnalytics.googleLogin();
                 Dynatrace.sendBizEvent("salesdrone.android.authentication", fields);
                 return true;
             }
         }
     }
 
-    private enum Operation {
+    enum Operation {
         SESSION("GET", "/me", "session.read"), SEARCH("GET", "/leads", "leads.list"),
         LEAD("GET", "/leads/:id", "lead.read"), HISTORY("GET", "/leads/:id/activities", "lead.history"),
         ADD_ACTIVITY("POST", "/leads/:id/activities", "lead.activity.add"),
@@ -241,6 +245,7 @@ public final class Telemetry {
             synchronized (Telemetry.class) {
                 if (operation == null || finished || !sharing || generationAtStart != generation) return;
                 finished = true;
+                ProductAnalytics.apiResponse(operation, status);
                 // Only an allowlisted route template is reported. The original path and query stay local.
                 String url = "https://" + API_HOST + API_PATH + operation.route;
                 HttpRequestEventData event = new HttpRequestEventData(url, operation.method)

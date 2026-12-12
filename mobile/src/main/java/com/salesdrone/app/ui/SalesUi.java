@@ -23,6 +23,9 @@ import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.LeadCreateInput;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
+import com.salesdrone.app.telemetry.ProductAnalytics;
+import com.salesdrone.app.telemetry.ProductAnalytics.Event;
+import com.salesdrone.app.telemetry.ProductAnalytics.Screen;
 import java.time.*;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
@@ -59,6 +62,8 @@ public final class SalesUi {
     private final SharedPreferences settings, writes;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final int[] offsets = new int[4];
+    private Screen lastReportedScreen;
+    private boolean foreground, lastScreenWasDemo;
     private Route route = Route.SIGN, workspaceReturn = Route.ROOT, formReturn = Route.ROOT;
     private JSONObject profile, lead, fields, invitation;
     private String leadId = "", query = "", find = "", searchField = "name", error = "", shared = "";
@@ -101,6 +106,10 @@ public final class SalesUi {
     public void start() {
         started = true;
         authenticate(host::restore);
+    }
+    public void setForeground(boolean value) {
+        foreground = value;
+        if (foreground) reportVisibleScreen();
     }
     public void saveState(Bundle b) {
         b.putInt("sales-tab", tab);
@@ -421,6 +430,32 @@ public final class SalesUi {
             int offset = offsets[tab];
             target.post(() -> target.scrollTo(0, offset));
         }
+        reportVisibleScreen();
+    }
+    private void reportVisibleScreen() {
+        if (!foreground || busy || !host.diagnosticsEnabled()) return;
+        Screen screen = switch (route) {
+            case SIGN -> invitation == null ? Screen.SIGN_IN : Screen.INVITATION;
+            case ROOT -> switch (tab) {
+                case 0 -> Screen.TODAY;
+                case 1 -> Screen.LEADS;
+                case 2 -> Screen.REVIEW;
+                default -> Screen.TASKS;
+            };
+            case DETAIL -> Screen.LEAD_DETAIL;
+            case WORKSPACE -> Screen.WORKSPACE;
+            case PICK -> Screen.LEAD_PICKER;
+            case LEAD_EDIT -> editLead == null ? Screen.LEAD_CREATE : Screen.LEAD_EDIT;
+            case TASK_EDIT -> editTask == null ? Screen.TASK_CREATE
+                    : "Completed".equals(s(editTask, "state")) ? Screen.TASK_REOPEN : Screen.TASK_COMPLETE;
+            case FORM -> draft == null ? null : "call".equals(draft.kind) ? Screen.CALL_REVIEW
+                    : draft.sourceShared ? Screen.SHARED_MESSAGE_REVIEW : Screen.COMMENT_REVIEW;
+        };
+        boolean demo = host.isDemo();
+        if (screen == null || (screen == lastReportedScreen && demo == lastScreenWasDemo)) return;
+        lastReportedScreen = screen;
+        lastScreenWasDemo = demo;
+        ProductAnalytics.screen(screen, demo);
     }
     private void redrawRoot() {
         if (route == Route.ROOT) {
@@ -522,12 +557,17 @@ public final class SalesUi {
         metrics.setMinHeight(w.dp(48));
         metrics.setEnabled(host.diagnosticsAvailable());
         metrics.setChecked(host.diagnosticsAvailable() && host.diagnosticsEnabled());
-        metrics.setOnCheckedChangeListener((v, on) -> host.diagnostics(on));
+        metrics.setOnCheckedChangeListener((v, on) -> {
+            host.diagnostics(on);
+            lastReportedScreen = null;
+            if (on) reportVisibleScreen();
+        });
         add(metrics, 4);
-        hint(host.diagnosticsAvailable() ? "Diagnostics include actions, request timings, crash reports "
-                                           + "and session replay. Signed-in sessions use your account "
-                                           + "email; other sessions use an app-scoped identifier."
-                                         : "Diagnostics are unavailable in this build.");
+        hint(host.diagnosticsAvailable()
+                ? "Google Analytics measures screen visits and sales workflows. Dynatrace records actions, "
+                        + "request timings, crash reports and session replay. Dynatrace identifies sessions "
+                        + "by your signed-in email or an app-scoped device identifier."
+                : "Diagnostics are unavailable in this build.");
     }
     private void fetch(
             Page page, boolean more, BiConsumer<String, Result<JSONObject>> request, Runnable update) {
@@ -719,6 +759,8 @@ public final class SalesUi {
                     .hideSoftInputFromWindow(field.getWindowToken(), 0);
             if (!picker)
                 offsets[1] = 0;
+            if (!term.isEmpty() && !(picker ? choices : leads).loading)
+                ProductAnalytics.event(Event.LEAD_SEARCHED, host.isDemo());
             loadLeads(picker, false);
         };
         field.setOnEditorActionListener((v, id, e) -> {
@@ -894,6 +936,7 @@ public final class SalesUi {
         formReturn = origin;
         draft = fresh;
         route = Route.FORM;
+        if (fresh.sourceShared) ProductAnalytics.event(Event.SHARED_MESSAGE_REVIEWED, host.isDemo());
         error = "";
         if (!id.isEmpty())
             assignLead(fresh, id);
@@ -1127,12 +1170,14 @@ public final class SalesUi {
             return;
         busy = true;
         draw();
+        Event saved = "call".equals(d.kind) ? Event.CALL_LOGGED : Event.COMMENT_SAVED;
+        ProductAnalytics.Completion completion = ProductAnalytics.begin(saved, host.isDemo());
         api().addActivity(d.leadId, d.sent, d.key,
                 result(
                         x
                         -> {
                             busy = false;
-                            writes.edit().remove(scope()).apply();
+                            confirmWrite(d.key, completion);
                             if (d.sourceShared && shared.equals(d.sourceText))
                                 shared = "";
                             draft = null;
@@ -1479,6 +1524,30 @@ public final class SalesUi {
             throw new IllegalArgumentException(e);
         }
     }
+    private void confirmWrite(String key, ProductAnalytics.Completion completion) {
+        // Only the callback that consumes this pending receipt can report a successful write.
+        try {
+            if (!key.equals(new JSONObject(pending()).getString("key"))) return;
+        } catch (JSONException e) {
+            return;
+        }
+        if (writes.edit().remove(scope()).commit() && completion != null) completion.success();
+    }
+
+    private Event recordEvent(String op, JSONObject body) {
+        return switch (op) {
+            case "createLead" -> Event.LEAD_CREATED;
+            case "updateLead" -> Event.LEAD_UPDATED;
+            case "createTask" -> Event.TASK_CREATED;
+            case "updateTask", "sharedTask" -> switch (s(body, "state")) {
+                case "Completed" -> Event.TASK_COMPLETED;
+                case "Pending" -> Event.TASK_REOPENED;
+                default -> null;
+            };
+            default -> null;
+        };
+    }
+
     private void submitRecord(String op, String id, String parent, JSONObject body) {
         if (!pending().isEmpty()) {
             restorePending();
@@ -1502,6 +1571,8 @@ public final class SalesUi {
         String op = s(receipt, "op"), id = s(receipt, "id"), parent = s(receipt, "lead"),
                key = s(receipt, "key");
         JSONObject body = receipt.optJSONObject("body");
+        Event saved = recordEvent(op, body);
+        ProductAnalytics.Completion completion = saved == null ? null : ProductAnalytics.begin(saved, host.isDemo());
         host.action(op.endsWith("Lead")             ? "SAVE_LEAD"
                         : "createTask".equals(op) ? "CREATE_TASK"
                                                     : "UPDATE_TASK");
@@ -1509,7 +1580,7 @@ public final class SalesUi {
                 value
                 -> {
                     busy = false;
-                    writes.edit().remove(scope()).apply();
+                    confirmWrite(key, completion);
                     tasks.reset();
                     leads.reset();
                     toast("Saved");
