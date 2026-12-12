@@ -53,6 +53,25 @@ public class SalesDroneApiTest {
         assertTrue(call.closed);
     }
 
+    @Test public void createSendsSelectedEnquiryDateAndFormattedPhone() throws Exception {
+        ok();
+        JSONObject customFields = new JSONObject().put("cf_territory", "North");
+        JSONObject body = LeadCreateInput.build(" Example Rep ", " Fictional QA ", " +1 (202) 555-0126 ",
+                java.time.LocalDate.of(2026, 12, 11), customFields);
+        String key = "edf14cd0-f411-4656-b9e7-5c2c3be19117";
+        call(r -> api.createLead(body, key, r));
+        RecordedConnection request = requests.get(0);
+        assertEquals("POST", request.getRequestMethod());
+        assertEquals("/api/v1/leads", request.getURL().getPath());
+        assertEquals(key, request.getRequestProperty("Idempotency-Key"));
+        JSONObject sent = new JSONObject(request.output.toString("UTF-8"));
+        assertEquals("2026-12-11", sent.getString("enquiryDate"));
+        assertEquals("+1 (202) 555-0126", sent.getString("phone"));
+        assertEquals("Example Rep", sent.getString("name"));
+        assertEquals("Fictional QA", sent.getString("company"));
+        assertEquals("North", sent.getJSONObject("customFields").getString("cf_territory"));
+    }
+
     @Test public void rejectedAttestationRetriesSameReviewedActivityWithFreshTokens() throws Exception {
         error(403, "APP_CHECK");
         ok();

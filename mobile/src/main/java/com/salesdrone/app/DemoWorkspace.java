@@ -5,6 +5,7 @@ import android.content.SharedPreferences;
 import android.os.Handler;
 import android.os.Looper;
 import com.salesdrone.app.data.ApiError;
+import com.salesdrone.app.data.LeadCreateInput;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
 import java.io.InputStream;
@@ -235,8 +236,7 @@ final class DemoWorkspace implements WorkspaceApi {
     }
     public void createLead(JSONObject body, String key, Result<JSONObject> result) {
         write("leads", body, key, result, db -> {
-            if (body.optString("name").trim().isEmpty())
-                throw new ApiError(400, "NAME_REQUIRED", "Enter the lead’s name.");
+            LeadCreateInput.validate(body);
             JSONObject row = object("id", UUID.randomUUID().toString(), "stage", "New", "assignedToUid",
                     UID, "createdAt", Instant.now().toString());
             copyLeadFields(row, body);
@@ -247,7 +247,7 @@ final class DemoWorkspace implements WorkspaceApi {
     }
     private static void copyLeadFields(JSONObject row, JSONObject body) throws Exception {
         update(row, body, "name", "company", "phone", "countryCode", "email", "source", "stage", "jobTitle",
-                "location", "comments", "initialDiscussion");
+                "location", "comments", "initialDiscussion", "enquiryDate", "customFields");
     }
     public void updateLead(String id, JSONObject body, String key, Result<JSONObject> result) {
         write("leads/" + id, body, key, result, db -> {
