@@ -9,7 +9,23 @@
       "phone": "+12025550101",
       "source": "Referral",
       "assignedToUid": "demo-rep",
-      "version": 1
+      "version": 2,
+      "email": "anika@northline.example",
+      "website": "northline.example",
+      "location": "Bengaluru",
+      "zone": "South",
+      "countryCode": "+1",
+      "enquiryDate": "2026-12-02",
+      "legacyStatus": "Proposal requested",
+      "customFields": {
+        "cf_rollout": "Three studios",
+        "cf_channels": [
+          "Email",
+          "Phone"
+        ]
+      },
+      "initialDiscussion": "Requested a call to discuss the studio rollout.",
+      "latestComment": "Requested a call to discuss the studio rollout."
     },
     {
       "id": "ravi",
@@ -20,7 +36,11 @@
       "phone": "+12025550102",
       "source": "Referral",
       "assignedToUid": "demo-rep",
-      "version": 1
+      "version": 1,
+      "email": "ravi@fieldwork.example",
+      "location": "Pune",
+      "zone": "West",
+      "enquiryDate": "2026-12-04"
     },
     {
       "id": "maya",
@@ -97,5 +117,46 @@
       "title": "Review weekly notes",
       "kind": "administrative"
     }
-  ]
+  ],
+  "journey": [
+    {
+      "id": "anika-created",
+      "leadId": "anika",
+      "to": "New",
+      "leadVersion": 1,
+      "createdAt": "2026-12-02T09:30:00Z"
+    },
+    {
+      "id": "anika-qualified",
+      "leadId": "anika",
+      "from": "New",
+      "to": "Qualified",
+      "leadVersion": 2,
+      "createdAt": "2026-12-04T11:00:00Z"
+    }
+  ],
+  "scores": {
+    "anika": {
+      "status": "Ready",
+      "score": 72,
+      "band": "High priority",
+      "knownFactors": 1,
+      "totalFactors": 1,
+      "factors": [
+        {
+          "label": "Rollout interest",
+          "state": "present",
+          "evidence": [
+            {
+              "quote": "Requested a call to discuss the studio rollout."
+            }
+          ]
+        }
+      ],
+      "fit": 32,
+      "intent": 40,
+      "penalty": 0,
+      "hasRisk": false
+    }
+  }
 }

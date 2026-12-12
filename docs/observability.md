@@ -29,13 +29,13 @@ The native Android build uses the Android data stream for `com.salesdrone.app` i
 
 | Events | When the app sends them |
 | --- | --- |
-| `screen_view` | A native screen opens, including back navigation. Screen names come from a fixed list. |
+| `screen_view` | A native screen opens, including back navigation. Screen names come from a fixed list covering the inbox, company directory, company leads, and settings subpages. |
 | `login`, `demo_started` | Google authentication succeeds, or the user enters the fictional demo workspace. The Google login method is `google`. |
 | `lead_searched`, `dialer_opened`, `shared_message_reviewed` | A rep submits a nonempty search, opens the system dialer, or opens a shared message for review. |
 | `lead_created`, `lead_updated` | The active workspace confirms a lead creation or edit. |
 | `comment_saved`, `call_logged` | The workspace confirms that the reviewed note or call was saved. |
 | `task_created`, `task_completed`, `task_reopened` | The workspace confirms the corresponding task change. |
-| `crm_api_response` | A supported live CRM request finishes. `crm_operation` identifies the operation, such as `lead.activity.add`. `response_class` groups HTTP statuses such as `2xx` and `4xx`, or records `transport_failure` when no status is available. |
+| `crm_api_response` | A supported live CRM request finishes. `crm_operation` identifies the operation, such as `lead.activity.add` or `notifications.list`. `response_class` groups HTTP statuses such as `2xx` and `4xx`, or records `transport_failure` when no status is available. |
 
 The GA4 property has event-scoped custom dimensions for `workspace_mode`, `crm_operation`, and `response_class`. App-defined events include `workspace_mode`. Filter on `live` for rep workflows or `demo` for the sample. The app sends fixed analytics labels and keeps CRM text, search terms, record identifiers, phone numbers and emails out of GA4 event parameters. Firebase also records standard app lifecycle events. [Firebase event logging](https://firebase.google.com/docs/analytics/android/events)
 

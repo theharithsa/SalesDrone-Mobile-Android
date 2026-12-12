@@ -6,6 +6,7 @@ import android.os.Looper;
 
 import com.salesdrone.app.telemetry.Telemetry;
 
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -16,6 +17,8 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -65,6 +68,29 @@ public final class SalesDroneApi implements WorkspaceApi {
         request("GET", path("me"), null, null, result);
     }
 
+    private Uri.Builder settingsRoute(SettingsResource resource) {
+        return switch (resource) {
+            case PREFERENCES -> path("me");
+            case EMAIL -> path("email", "preferences");
+            case POLICY -> path("workspace-settings");
+        };
+    }
+
+    @Override public void readSettings(SettingsResource resource, Result<JSONObject> result) {
+        if (resource == SettingsResource.PREFERENCES) {
+            profile(new Result<JSONObject>() {
+                public void success(JSONObject response) { result.success(response.optJSONObject("preferences")); }
+                public void failure(ApiError error) { result.failure(error); }
+            });
+            return;
+        }
+        request("GET", settingsRoute(resource), null, null, result);
+    }
+
+    @Override public void updateSettings(SettingsResource resource, JSONObject body, Result<JSONObject> result) {
+        request("PATCH", settingsRoute(resource), body, null, result);
+    }
+
     void acceptInvitation(String id, Result<JSONObject> result) {
         request("POST", path("invitations", id, "accept"), new JSONObject(), null, result);
     }
@@ -77,14 +103,55 @@ public final class SalesDroneApi implements WorkspaceApi {
         request("GET", route, null, null, result);
     }
 
+    @Override public void companies(String search, String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("companies");
+        query(route, "search", search);
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
+    @Override public void companyLeads(String name, String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("leads");
+        Map<String, String> filter = new LinkedHashMap<>();
+        filter.put("field", "company");
+        filter.put("op", "exact");
+        filter.put("value", name);
+        query(route, "filters", new JSONArray().put(new JSONObject(filter)).toString());
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
     @Override public void lead(String id, Result<JSONObject> result) {
         request("GET", path("leads", id), null, null, result);
     }
 
     @Override public void activities(String id, String cursor, Result<JSONObject> result) {
-        Uri.Builder route = path("leads", id, "activities");
+        leadCollection(id, LeadCollection.ACTIVITY, cursor, result);
+    }
+
+    @Override public void leadScore(String id, Result<JSONObject> result) {
+        request("GET", path("leads", id, "score"), null, null, result);
+    }
+
+    @Override public void leadCollection(String id, LeadCollection collection, String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("leads", id, collection.path);
         query(route, "cursor", cursor);
         request("GET", route, null, null, result);
+    }
+
+    @Override public void notifications(String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("notifications");
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
+    @Override public void setNotificationRead(String id, boolean read, Result<JSONObject> result) {
+        JSONObject body = new JSONObject(java.util.Collections.singletonMap("read", read));
+        request("PATCH", path("notifications", id), body, null, result);
+    }
+
+    @Override public void task(String id, Result<JSONObject> result) {
+        request("GET", path("tasks", id), null, null, result);
     }
 
     @Override public void tasks(String cursor, Result<JSONObject> result) {

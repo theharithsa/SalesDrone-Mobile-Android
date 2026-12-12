@@ -89,6 +89,64 @@ public class SalesDroneApiTest {
         assertEquals("refreshed-attestation", requests.get(1).getRequestProperty("X-Firebase-AppCheck"));
     }
 
+    @Test public void companyDirectoryAndExactMembershipEncodeTheirOwnCursorAndCriteria() throws Exception {
+        String name = "North & \"West\"";
+        ok();
+        call(r -> api.companies("North &", "next/+=", r));
+        Uri directory = Uri.parse(requests.get(0).getURL().toString());
+        assertEquals("/api/v1/companies", directory.getPath());
+        assertEquals("North &", directory.getQueryParameter("search"));
+        assertEquals("next/+=", directory.getQueryParameter("cursor"));
+        ok();
+        call(r -> api.companyLeads(name, "member/+=", r));
+        Uri members = Uri.parse(requests.get(1).getURL().toString());
+        assertEquals("/api/v1/leads", members.getPath());
+        org.json.JSONArray filters = new org.json.JSONArray(members.getQueryParameter("filters"));
+        assertEquals(1, filters.length());
+        assertEquals("company", filters.getJSONObject(0).getString("field"));
+        assertEquals("exact", filters.getJSONObject(0).getString("op"));
+        assertEquals(name, filters.getJSONObject(0).getString("value"));
+        assertEquals("member/+=", members.getQueryParameter("cursor"));
+        assertNull(members.getQueryParameter("search"));
+    }
+
+    @Test public void settingsUseCurrentIdentityAndVersionedRoutes() throws Exception {
+        replies.add(new Reply(200, "{\"preferences\":{\"timezone\":\"Asia/Kolkata\"}}", null));
+        assertEquals("Asia/Kolkata", call(r -> api.readSettings(WorkspaceApi.SettingsResource.PREFERENCES, r)).getString("timezone"));
+        ok();
+        JSONObject edit = new JSONObject().put("moveWeekends", true);
+        call(r -> api.updateSettings(WorkspaceApi.SettingsResource.PREFERENCES, edit, r));
+        assertEquals("/api/v1/me", requests.get(1).getURL().getPath());
+        assertEquals(edit.toString(), requests.get(1).output.toString("UTF-8"));
+        for (WorkspaceApi.SettingsResource resource : new WorkspaceApi.SettingsResource[]{WorkspaceApi.SettingsResource.EMAIL, WorkspaceApi.SettingsResource.POLICY}) {
+            ok();
+            call(r -> api.readSettings(resource, r));
+            error(409, "STALE_VERSION");
+            JSONObject body = new JSONObject().put("expectedVersion", 7);
+            assertEquals(409, expectError(r -> api.updateSettings(resource, body, r)).status);
+            RecordedConnection request = requests.get(requests.size() - 1);
+            assertEquals(resource == WorkspaceApi.SettingsResource.EMAIL ? "/api/v1/email/preferences" : "/api/v1/workspace-settings", request.getURL().getPath());
+            assertEquals("PATCH", request.getRequestMethod());
+            assertEquals(body.toString(), request.output.toString("UTF-8"));
+            assertNotNull(request.getRequestProperty("X-Firebase-AppCheck"));
+        }
+    }
+
+    @Test public void notificationPagesAndReadUpdatesUseTheScopedEndpoint() throws Exception {
+        ok();
+        call(r -> api.notifications("next+page/2", r));
+        assertEquals("/api/v1/notifications", requests.get(0).getURL().getPath());
+        assertEquals("cursor=next%2Bpage%2F2", requests.get(0).getURL().getQuery());
+        ok();
+        call(r -> api.setNotificationRead("inbox-1", true, r));
+        RecordedConnection update = requests.get(1);
+        assertEquals("/api/v1/notifications/inbox-1", update.getURL().getPath());
+        assertEquals("PATCH", update.getRequestMethod());
+        assertTrue(new JSONObject(update.output.toString("UTF-8")).getBoolean("read"));
+        error(404, "NOT_FOUND");
+        assertEquals(404, expectError(r -> api.task("no-longer-visible", r)).status);
+    }
+
     @Test public void staleSharedTaskDoesNotRetryAndPropagatesServerConflict() throws Exception {
         error(409, "STALE_VERSION");
         JSONObject patch = new JSONObject().put("state", "Completed").put("expectedVersion", 4);
@@ -121,6 +179,18 @@ public class SalesDroneApiTest {
         assertEquals(List.of(false), auth.refreshes);
     }
 
+    @Test public void scopedLeadCollectionsPreserveCursorAndEncodeTheLeadId() throws Exception {
+        for (WorkspaceApi.LeadCollection collection : WorkspaceApi.LeadCollection.values()) {
+            ok();
+            call(r -> api.leadCollection("qa lead", collection, "opaque+cursor", r));
+            URL url = requests.get(requests.size() - 1).getURL();
+            assertEquals("/api/v1/leads/qa%20lead/" + collection.path, url.getPath());
+            assertEquals("cursor=opaque%2Bcursor", url.getQuery());
+        }
+        ok();
+        call(r -> api.leadScore("qa lead", r));
+        assertEquals("/api/v1/leads/qa%20lead/score", requests.get(requests.size() - 1).getURL().getPath());
+    }
     @Test public void invalidRecordRouteStopsBeforeSendingCredentials() throws Exception {
         assertEquals("INVALID_ROUTE", expectError(r -> api.activities("../another", null, r)).code);
         assertTrue(requests.isEmpty());

@@ -1,0 +1,3 @@
+<inset xmlns:android="http://schemas.android.com/apk/res/android" android:inset="21%">
+    <bitmap android:src="@drawable/ui_mark" android:gravity="fill" android:filter="true" android:tint="#EAF1FB" />
+</inset>
