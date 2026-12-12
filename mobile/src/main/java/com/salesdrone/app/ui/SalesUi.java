@@ -20,6 +20,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import com.salesdrone.app.R;
 import com.salesdrone.app.data.ApiError;
+import com.salesdrone.app.data.LeadCreateInput;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
 import java.time.*;
@@ -240,6 +241,7 @@ public final class SalesUi {
         profile = lead = fields = invitation = null;
         editLead = editTask = null;
         taskTitle = taskNote = editName = editCompany = editPhone = "";
+        customDraft = new JSONObject();
         draft = null;
         shared = query = find = leadId = error = "";
         Arrays.fill(offsets, 0);
@@ -916,6 +918,8 @@ public final class SalesUi {
                     fieldsLoading = false;
                     if (draft != null)
                         draft.message = message(ex);
+                    if (route == Route.LEAD_EDIT)
+                        error = message(ex);
                     if (route == Route.FORM || route == Route.LEAD_EDIT)
                         draw();
                 }));
@@ -1225,16 +1229,22 @@ public final class SalesUi {
     private String editName = "", editCompany = "", editPhone = "", editLink = "", taskTitle = "",
                    taskNote = "";
     private LocalDateTime editDue;
+    private LocalDate enquiryDate;
+    private JSONObject customDraft = new JSONObject();
     private void openLeadEdit(JSONObject l) {
         host.action(l == null ? "OPEN_CREATE_LEAD" : "OPEN_EDIT_LEAD");
         rememberOffset();
         editorHome = route;
         editLead = l;
+        enquiryDate = LocalDate.now();
+        customDraft = new JSONObject();
         editName = s(l, "name");
         editCompany = s(l, "company");
         editPhone = s(l, "phone");
         route = Route.LEAD_EDIT;
         error = "";
+        if (l == null)
+            fetchFields();
         draw();
     }
     private void leadEdit() {
@@ -1244,17 +1254,145 @@ public final class SalesUi {
         input("Company", editCompany, false, 200, v -> editCompany = v);
         EditText phone = input("Phone", editPhone, false, 40, v -> editPhone = v);
         phone.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
-        action("Save lead", true, () -> {
-            if (editName.trim().isEmpty()) {
-                toast("Enter a lead name.");
+        if (editLead == null) {
+            dateButton("Enquiry date", enquiryDate, selected -> enquiryDate = selected);
+            if (fields == null) {
+                if (fieldsLoading) {
+                    hint("Loading workspace fields…");
+                } else {
+                    action("Retry workspace fields", false, () -> { error = ""; fetchFields(); draw(); });
+                }
                 return;
             }
-            JSONObject body =
-                    obj("name", editName.trim(), "company", editCompany.trim(), "phone", editPhone.trim());
-            if (editLead != null)
-                put(body, "expectedVersion", editLead.optInt("version"));
-            submitRecord(editLead == null ? "createLead" : "updateLead", s(editLead, "id"), "", body);
+            for (JSONObject field : requiredLeadFields())
+                showRequiredField(field);
+        }
+        action("Save lead", true, () -> {
+            if (editLead != null) {
+                if (editName.trim().isEmpty()) {
+                    toast("Enter a lead name.");
+                    return;
+                }
+                JSONObject patch = obj("name", editName.trim(), "company", editCompany.trim(),
+                        "phone", editPhone.trim(), "expectedVersion", editLead.optInt("version"));
+                submitRecord("updateLead", s(editLead, "id"), "", patch);
+                return;
+            }
+            try {
+                JSONObject body = LeadCreateInput.build(editName, editCompany, editPhone,
+                        enquiryDate, customFieldValues());
+                submitRecord("createLead", "", "", body);
+            } catch (ApiError validation) {
+                toast(message(validation));
+            }
         });
+    }
+
+    private List<JSONObject> requiredLeadFields() {
+        List<JSONObject> required = new ArrayList<>();
+        JSONArray definitions = fields.optJSONArray("customFields");
+        if (definitions == null) return required;
+        for (int i = 0; i < definitions.length(); i++) {
+            JSONObject field = definitions.optJSONObject(i);
+            if (field != null && field.optBoolean("required") && !field.optBoolean("deleted"))
+                required.add(field);
+        }
+        return required;
+    }
+
+    private void dateButton(String label, LocalDate selected, Consumer<LocalDate> update) {
+        LocalDate initial = selected == null ? LocalDate.now() : selected;
+        String date = selected == null ? "Choose date" : selected.format(
+                DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM));
+        action(label + " · " + date, false, () -> new DatePickerDialog(activity, (view, year, month, day) -> {
+            update.accept(LocalDate.of(year, month + 1, day));
+            draw();
+        }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth()).show());
+    }
+
+    private void showRequiredField(JSONObject field) {
+        String id = s(field, "id"), label = s(field, "label"), type = s(field, "type");
+        String value = s(customDraft, id);
+        switch (type) {
+            case "date" -> dateButton(label, value.isEmpty() ? null : LocalDate.parse(value),
+                    date -> put(customDraft, id, date.toString()));
+            case "checkbox" -> {
+                CheckBox box = new CheckBox(activity);
+                box.setText(label);
+                box.setTextColor(w.ink);
+                box.setChecked(customDraft.optBoolean(id));
+                box.setOnCheckedChangeListener((button, checked) -> put(customDraft, id, checked));
+                add(box, 8);
+            }
+            case "select", "multiSelect" -> {
+                JSONArray options = field.optJSONArray("options");
+                if (options == null) return;
+                String[] items = new String[options.length()];
+                for (int i = 0; i < items.length; i++) items[i] = options.optString(i);
+                boolean multiple = "multiSelect".equals(type);
+                JSONArray saved = customDraft.optJSONArray(id);
+                String display = value;
+                List<String> selected = new ArrayList<>();
+                if (multiple) {
+                    if (saved != null) {
+                        for (int i = 0; i < saved.length(); i++) selected.add(saved.optString(i));
+                    }
+                    display = String.join(", ", selected);
+                }
+                action(label + " · " + (display.isEmpty() ? "Choose" : display), false, () -> {
+                    AlertDialog.Builder builder = new AlertDialog.Builder(activity).setTitle(label);
+                    if (multiple) {
+                        boolean[] checked = new boolean[items.length];
+                        for (int i = 0; i < items.length; i++) checked[i] = selected.contains(items[i]);
+                        builder.setMultiChoiceItems(items, checked, (dialog, index, on) -> checked[index] = on)
+                                .setPositiveButton("Done", (dialog, which) -> {
+                                    JSONArray choices = new JSONArray();
+                                    for (int i = 0; i < items.length; i++) if (checked[i]) choices.put(items[i]);
+                                    put(customDraft, id, choices);
+                                    draw();
+                                });
+                    } else {
+                        builder.setItems(items, (dialog, which) -> { put(customDraft, id, items[which]); draw(); });
+                    }
+                    builder.setNegativeButton("Cancel", null).show();
+                });
+            }
+            default -> {
+                boolean multiline = "textarea".equals(type);
+                EditText input = input(label, value, multiline, multiline ? 4000 : 500,
+                        text -> put(customDraft, id, text));
+                if ("phone".equals(type)) input.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+                if ("number".equals(type)) input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                        | android.text.InputType.TYPE_NUMBER_FLAG_DECIMAL | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+            }
+        }
+    }
+
+    private JSONObject customFieldValues() throws ApiError {
+        JSONObject values = new JSONObject();
+        for (JSONObject field : requiredLeadFields()) {
+            String id = s(field, "id"), label = s(field, "label"), type = s(field, "type");
+            Object value = customDraft.opt(id);
+            if (value instanceof String) value = ((String) value).trim();
+            if (value == null || "".equals(value) || Boolean.FALSE.equals(value)
+                    || (value instanceof JSONArray && ((JSONArray) value).length() == 0))
+                throw new ApiError(400, "CUSTOM_FIELD_REQUIRED", label + " is required.");
+            if (value instanceof JSONArray && ((JSONArray) value).length() > 30)
+                throw new ApiError(400, "CUSTOM_FIELD", "Choose up to 30 options for " + label + ".");
+            if ("phone".equals(type) && !LeadCreateInput.validPhone(value.toString()))
+                throw new ApiError(400, "CUSTOM_FIELD", "Enter a valid phone number for " + label + ".");
+            if ("number".equals(type)) {
+                try {
+                    double number = Double.parseDouble(value.toString());
+                    if (!Double.isFinite(number)) throw new NumberFormatException();
+                    value = number;
+                } catch (NumberFormatException e) {
+                    throw new ApiError(400, "CUSTOM_FIELD", "Enter a number for " + label + ".");
+                }
+            }
+            put(values, id, value);
+        }
+        return values;
     }
     private void openTaskEdit(String link) {
         host.action("OPEN_CREATE_TASK");
@@ -1397,7 +1535,18 @@ public final class SalesUi {
                             if (!id.isEmpty())
                                 openLead(id);
                             else {
+                                editLead = null;
+                                editName = s(body, "name");
+                                editCompany = s(body, "company");
+                                editPhone = s(body, "phone");
+                                enquiryDate = body.has("enquiryDate")
+                                        ? LocalDate.parse(s(body, "enquiryDate")) : LocalDate.now();
+                                JSONObject previous = body.optJSONObject("customFields");
+                                customDraft = previous == null ? new JSONObject() : previous;
+                                editorHome = Route.ROOT;
                                 route = Route.LEAD_EDIT;
+                                fields = null;
+                                fetchFields();
                                 draw();
                             }
                         } else {

@@ -76,6 +76,35 @@ public class WorkspaceTest {
     }
 
     @Test
+    public void demoRejectsIncompleteEnquiriesAndPersistsTheSelectedDate() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String file = "qa-workspace-" + UUID.randomUUID();
+        try {
+            DemoWorkspace workspace = new DemoWorkspace(context, context.getSharedPreferences(file, Context.MODE_PRIVATE));
+            JSONObject body = new JSONObject().put("name", "Test enquiry").put("enquiryDate", "2026-12-11");
+            try {
+                request(r -> workspace.createLead(body, UUID.randomUUID().toString(), r));
+                fail("A manual enquiry requires a phone");
+            } catch (ApiError e) { assertEquals("PHONE_REQUIRED", e.code); }
+            for (String invalid : new String[]{"123456", "1234567890123456", "555+1234567", "+1 ext 2345678"}) {
+                body.put("phone", invalid);
+                try {
+                    request(r -> workspace.createLead(body, UUID.randomUUID().toString(), r));
+                    fail("Reject an invalid phone");
+                } catch (ApiError e) { assertEquals("PHONE", e.code); }
+            }
+            body.put("phone", "+1 202 555-0126").remove("enquiryDate");
+            try {
+                request(r -> workspace.createLead(body, UUID.randomUUID().toString(), r));
+                fail("A manual enquiry requires its date");
+            } catch (ApiError e) { assertEquals("REQUIRED", e.code); }
+            body.put("enquiryDate", "2026-12-11");
+            JSONObject saved = request(r -> workspace.createLead(body, UUID.randomUUID().toString(), r));
+            assertEquals("2026-12-11", saved.getString("enquiryDate"));
+        } finally { context.deleteSharedPreferences(file); }
+    }
+
+    @Test
     public void linkedTaskKeepsItsCompletionAndReopeningComments() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         String file = "qa-workspace-" + UUID.randomUUID();
