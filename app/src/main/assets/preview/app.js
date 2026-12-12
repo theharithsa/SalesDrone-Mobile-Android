@@ -28,7 +28,9 @@ const store = {
   dark: saved.dark === true,
   callAccess: ['allowed','declined'].includes(saved.callAccess) ? saved.callAccess : 'off'
 };
-let historyStack = [{name:'today'}];
+const destinations = ['today', 'leads', 'review', 'tasks'];
+const tabRoots = Object.fromEntries(destinations.map(name => [name, {name}]));
+let historyStack = [tabRoots.today];
 let leadQuery = '';
 let stageFilter = 'All';
 let taskFilter = 'Open';
@@ -64,11 +66,18 @@ function openPage(name, args={}) {
   render();
 }
 function openTab(name) {
-  historyStack = name === 'today' ? [{name}] : [{name:'today'}, {name}];
+  if (current().name === name) {
+    current().scroll = 0;
+    screen.scrollTop = 0;
+    return;
+  }
+  current().scroll = screen.scrollTop;
+  historyStack = name === 'today' ? [tabRoots.today] : [tabRoots.today, tabRoots[name]];
   render();
 }
 function back() {
   if (historyStack.length < 2) return false;
+  current().scroll = screen.scrollTop;
   historyStack.pop();
   render();
   return true;
@@ -187,22 +196,30 @@ function workspacePage() {
     <div class="setting">${icon('message')}<div class="fill"><strong>Messages</strong><small>Reps choose which text to share or paste into a comment.</small></div></div>`;
 }
 const names = {today:'Today', leads:'Leads', tasks:'Tasks', review:'Review', detail:'Lead', form:'Activity', access:'Call access', workspace:'Workspace'};
-const destinations = ['today', 'leads', 'review', 'tasks'];
-nav.innerHTML = `<div class="dock-track">${destinations.map(name =>
-  `<button class="navbtn" data-tab="${name}" aria-label="${names[name]}">${icon(name, 23)}<span class="dock-label" aria-hidden="true">${names[name]}</span></button>`
-).join('')}</div>`;
+nav.innerHTML = destinations.map(name =>
+  `<button class="navbtn" data-tab="${name}">${icon(name, 23)}<span class="dock-label">${names[name]}</span></button>`
+).join('');
 const tabButtons = Array.from(nav.querySelectorAll('button'));
+const tabLabels = Array.from(nav.querySelectorAll('.dock-label'));
+
+// Android WebView can enlarge text without changing CSS breakpoints.
+function fitTabLabels() {
+  if (nav.hidden) return;
+  const style = getComputedStyle(nav);
+  const available = nav.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+  const fontSize = parseFloat(getComputedStyle(tabLabels[0]).fontSize);
+  const longestLabel = Math.max(...tabLabels.map(label => label.getBoundingClientRect().width));
+  const targetWidth = Math.max(4 * fontSize, longestLabel + fontSize / 2);
+  nav.classList.toggle('two-rows', available < tabLabels.length * targetWidth);
+}
+
+const dockResize = new ResizeObserver(fitTabLabels);
+dockResize.observe(nav);
+tabLabels.forEach(label => dockResize.observe(label));
+
 
 function updateDock(tab, visible) {
   nav.hidden = !visible;
-  screen.classList.toggle('with-dock', visible);
-  if (nav.dataset.active === tab) return;
-
-  const index = destinations.indexOf(tab);
-  nav.dataset.direction = index < destinations.indexOf(nav.dataset.active) ? 'left' : 'right';
-  nav.dataset.active = tab;
-  nav.style.setProperty('--left-share', index / destinations.length);
-  nav.style.setProperty('--right-share', (destinations.length - index - 1) / destinations.length);
   for (const button of tabButtons) {
     if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
