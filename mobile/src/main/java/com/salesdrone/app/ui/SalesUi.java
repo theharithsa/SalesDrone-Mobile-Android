@@ -1118,6 +1118,8 @@ public final class SalesUi {
                 if (interrupted != null) route = interrupted;
                 draw();
                 if (route == Route.DETAIL) ensureLeadPanel();
+            } else if (route == Route.ROOT || route == Route.COMPANY_LEADS) {
+                enter();
             }
         }, ex -> {
             if (serial != detailStamp) return;
