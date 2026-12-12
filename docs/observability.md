@@ -1,6 +1,6 @@
 # Android observability
 
-The native SalesDrone Android app sends real user monitoring to `SalesDrone_Android` in the India CS Dynatrace environment. Both its sample workspace and signed-in workspace use this frontend. The separate design preview APK has no Dynatrace runtime or Android permissions.
+The native SalesDrone Android app sends real user monitoring to `SalesDrone_Android` in the configured Dynatrace environment. Both its sample workspace and signed-in workspace use this frontend. The separate design preview APK has no Dynatrace runtime or Android permissions.
 
 ## Build and startup
 
@@ -25,7 +25,9 @@ The API client never adds token contents, request or response bodies, message te
 
 ## Verification
 
-The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. A clean build of the design preview produced an APK with zero requested permissions. The India CS Grail tenant received Android user actions, a device tag and Android interaction business events under the configured application ID.
+The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. A clean build of the design preview produced an APK with zero requested permissions. Grail received native Android user actions, fixed-name business events, a signed-in synthetic email tag, a device tag and a successful authentication event. The three cold-start privacy phases passed on an API 37 emulator. A single credential-free, read-only request to the deployed session endpoint produced one traced HTTP 401 request for `/api/v1/me`. This check did not exercise an authenticated CRM save.
+
+The frontend’s Settings API confirmed 100% RUM and 100% full-session replay, with replay on crash enabled in both Classic and Grail. A fresh native demo visit opened Today, Leads, Review and Tasks. The replay process recorded nonzero frame count, bytes and duration on the emulator. Visual playback in the Dynatrace console remains unverified.
 
 Use an isolated emulator and synthetic data. This query counts the different signals returned by the device. It reports only the kind of identity observed.
 
@@ -50,4 +52,4 @@ fetch bizevents, from: -30m, scanLimitGBytes: 1
 
 Inspect replay availability for completed QA sessions in Experience Vitals or query the associated Grail sessions. For live API verification, open a sanitized request and follow its trace to the ingress and API spans. Confirm the saved activity by reopening the lead’s timeline. Review any replay for masking with a unique, fictional marker. [Session fields](https://docs.dynatrace.com/latest/reference/semantic-dictionary/rum/user-sessions) · [Frontend–backend linking](https://docs.dynatrace.com/latest/observe/digital-experience/concepts/frontend-backend-linking)
 
-The `TelemetryPrivacyTest` instrumentation test accepts a `telemetryPhase` runner argument. On a fresh QA install run `fresh`, force-stop the app, run `withdrawn`, force-stop again and run `restored`. Each launch checks OneAgent’s own privacy options. The sequence exercises listener-before-callback sign-in, duplicate completions, account replacement, manual withdrawal and re-enablement. Use a disposable installation because the sequence changes its local diagnostics preference and emits synthetic identities.
+The `TelemetryPrivacyTest` instrumentation test accepts a `telemetryPhase` runner argument. On a fresh QA install run `fresh`, force-stop the app, run `withdrawn`, force-stop again and run `restored`. Each launch checks OneAgent’s own privacy options. The sequence exercises listener-before-callback sign-in, duplicate completions, account replacement, manual withdrawal and re-enablement. Use a disposable installation because the sequence changes its local diagnostics preference and emits synthetic identities. The optional `unauthenticatedRead` phase issues one real, read-only GET to the deployed session endpoint with no credentials.

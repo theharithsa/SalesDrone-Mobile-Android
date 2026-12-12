@@ -16,7 +16,7 @@ import static org.junit.Assert.*;
 
 /** Run each phase in a separate instrumentation process on a disposable QA emulator. */
 public class TelemetryPrivacyTest {
-    @Test public void privacyAndIdentity() {
+    @Test public void privacyAndIdentity() throws Exception {
         Bundle args = InstrumentationRegistry.getArguments();
         String phase = args.getString("telemetryPhase", "");
         Assume.assumeFalse("Provide a telemetryPhase on an isolated emulator", phase.isEmpty());
@@ -51,11 +51,32 @@ public class TelemetryPrivacyTest {
                 Telemetry.action(Telemetry.Action.OPEN_TASKS);
                 Telemetry.clearSession();
                 break;
+            case "unauthenticatedRead":
+                assertPrivacy(true);
+                verifyUnauthorizedSessionRead();
+                break;
             case "restored":
                 assertPrivacy(true);
                 break;
             default:
                 fail("Unknown telemetryPhase");
+        }
+    }
+
+    private void verifyUnauthorizedSessionRead() throws Exception {
+        java.net.URL url = new java.net.URL("https://sales-drone-avinya.firebaseapp.com/api/v1/me");
+        java.net.HttpURLConnection connection = (java.net.HttpURLConnection) url.openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setConnectTimeout(10000);
+        connection.setReadTimeout(10000);
+        Telemetry.Request request = Telemetry.begin(connection);
+        int status = 0;
+        try {
+            status = connection.getResponseCode();
+            assertTrue("The unauthenticated session endpoint must deny access", status == 401 || status == 403);
+        } finally {
+            request.finish(status);
+            connection.disconnect();
         }
     }
 
