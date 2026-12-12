@@ -1,0 +1,9 @@
+Start your day with the leads, callbacks and tasks that need your attention. SalesDrone brings your team’s CRM workspace to Android, so you can pick up a conversation where you left off.
+
+• See upcoming callbacks and open tasks on Today.
+• Open a lead to find contact details, qualification fields, stage history and a timeline of calls and comments.
+• Launch the phone dialler, then log the outcome. Share selected text to SalesDrone, choose the lead and review the comment before saving.
+• Schedule a follow-up, change its due date or mark it complete.
+• Filter the lead worksheet, explore pipeline reports and import enquiries from a CSV or Excel workbook.
+
+Sign in with Google to access an authorised SalesDrone workspace. Your role determines which leads, reports and team tools you can open. Choose Open demo workspace to try the app with fictional records on your device.
