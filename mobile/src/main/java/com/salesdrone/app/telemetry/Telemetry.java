@@ -183,32 +183,123 @@ public final class Telemetry {
     }
 
     enum Operation {
+        DEVICES("GET", "/devices", "devices.list", "notifications"),
+        REGISTER_DEVICE("POST", "/devices", "device.register", "notifications"),
+        REVOKE_DEVICE("DELETE", "/devices/:id", "device.revoke", "notifications"),
+        TEST_DEVICE("POST", "/devices/:id/test", "device.test", "notifications"),
+        ASSIGN_TASK("PATCH", "/leads/:id/tasks/:id/assignment", "lead.task.assign", "lead-tools"),
+        CORRECT_ACTIVITY("POST", "/activities/:id/corrections", "activity.correct", "lead-tools"),
+        CHANGE_REMINDER("PATCH", "/activities/:id/automatic-reminder", "activity.reminder", "lead-tools"),
+        ATTACHMENT_CREATE("POST", "/leads/:id/attachments", "lead.file.create", "lead-tools"),
+        ATTACHMENT_UPLOAD("PUT", "/leads/:id/attachments/:id/content", "lead.file.upload"),
+        ATTACHMENT_DOWNLOAD("GET", "/leads/:id/attachments/:id/content", "lead.file.download"),
+        ATTACHMENT_DELETE("DELETE", "/leads/:id/attachments/:id", "lead.file.delete", "lead-tools"),
+        REFRESH_SCORE("POST", "/leads/:id/score/refresh", "lead.score.refresh", "lead-tools"),
+        ASSIGN_LEAD("PATCH", "/leads/:id/assignment", "lead.assign", "lead-tools"),
+        ARCHIVE_LEAD("POST", "/leads/:id/archive", "lead.archive", "lead-tools"),
+        WORKSHEET_SCORES("GET", "/lead-scores", "lead.scores", "worksheet"),
+        WORKSHEET_ASSIGNEES("GET", "/lead-assignees", "lead.assignees", "worksheet lead-tools"),
+        WORKSHEET_EXPORT("POST", "/leads/export", "lead.export", "worksheet"),
+        WORKSHEET_PREVIEW("POST", "/leads/batch/preview", "lead.batch.preview", "worksheet"),
+        WORKSHEET_BATCH("POST", "/leads/batch", "lead.batch.update", "worksheet"),
+        DEVELOPER_TOKENS("GET", "/personal-access-tokens", "tokens.list", "developer"),
+        DEVELOPER_CREATE("POST", "/personal-access-tokens", "tokens.create", "developer"),
+        DEVELOPER_REVOKE("DELETE", "/personal-access-tokens/:id", "tokens.revoke", "developer"),
+        TEAM_REPORT("GET", "/team", "team.report", "team"),
+        TEAM_ACTIVITIES("GET", "/team/members/:id/activities", "team.activities", "team"),
+        DASHBOARD_READ("GET", "/dashboard", "dashboard.read", "dashboard"),
+        DASHBOARD_INSIGHTS("POST", "/dashboard/insights", "dashboard.insights", "dashboard"),
+        HYGIENE_HISTORY("GET", "/lead-hygiene/scans", "hygiene.history", "hygiene"),
+        HYGIENE_RUN("POST", "/lead-hygiene/scans", "hygiene.run", "hygiene"),
+        HYGIENE_REPORT("GET", "/lead-hygiene/scans/:id", "hygiene.report", "hygiene"),
+        HYGIENE_FINDINGS("GET", "/lead-hygiene/scans/:id/findings", "hygiene.findings", "hygiene"),
+        HYGIENE_LEADS("GET", "/lead-hygiene/scans/:id/findings/:id/leads", "hygiene.leads", "hygiene"),
+        HYGIENE_DELETE("DELETE", "/lead-hygiene/scans/:id", "hygiene.delete", "hygiene"),
+        HYGIENE_SUMMARY("POST", "/lead-hygiene/scans/:id/summary", "hygiene.summary", "hygiene"),
+        ASSISTANT_START("POST", "/lead-assistant/conversations", "assistant.start", "assistant"),
+        ASSISTANT_HISTORY("GET", "/lead-assistant/conversations", "assistant.history", "assistant"),
+        ASSISTANT_MESSAGES("GET", "/lead-assistant/conversations/:id/messages", "assistant.messages", "assistant"),
+        ASSISTANT_ASK("POST", "/lead-assistant/conversations/:id/questions", "assistant.ask", "assistant"),
+        ASSISTANT_RESULTS("GET", "/lead-assistant/requests/:id/leads", "assistant.results", "assistant"),
+        ASSISTANT_CANCEL("POST", "/lead-assistant/requests/:id/cancel", "assistant.cancel", "assistant"),
+        ASSISTANT_DELETE("DELETE", "/lead-assistant/conversations/:id", "assistant.delete", "assistant"),
+        EMAIL_THREADS("GET", "/email/threads", "email.threads", "email"),
+        EMAIL_THREAD("GET", "/email/threads/:id", "email.thread", "email"),
+        EMAIL_READ("PATCH", "/email/threads/:id/read", "email.read", "email"),
+        EMAIL_COMPOSE("POST", "/email/threads", "email.compose", "email"),
+        EMAIL_REPLY("POST", "/email/threads/:id/replies", "email.reply", "email"),
+        EMAIL_MATCH("GET", "/email/threads/:id/match", "email.match", "email"),
+        EMAIL_LINK("PATCH", "/email/threads/:id/lead", "email.link", "email"),
+        EMAIL_DELETE("DELETE", "/email/threads/:id", "email.delete", "email"),
+        IMPORT_LIST("GET", "/imports", "import.list", "imports"),
+        IMPORT_JOB("GET", "/imports/:id", "import.job", "imports"),
+        IMPORT_ROWS("GET", "/imports/:id/rows", "import.rows", "imports"),
+        IMPORT_REPORT("GET", "/imports/:id/report", "import.report", "imports"),
+        IMPORT_PREVIEW("POST", "/imports/preview", "import.preview", "imports"),
+        IMPORT_PLAN("POST", "/imports/:id/plan", "import.plan", "imports"),
+        IMPORT_REVIEW("POST", "/imports/:id/review", "import.review", "imports"),
+        IMPORT_DECIDE("PATCH", "/imports/:id/rows/:id", "import.decide", "imports"),
+        IMPORT_REFRESH("POST", "/imports/:id/refresh", "import.refresh", "imports"),
+        IMPORT_COMMIT("POST", "/imports/:id/commit", "import.commit", "imports"),
+        IMPORT_DELETE("DELETE", "/imports/:id", "import.delete", "imports"),
+        FIELDS_UPDATE("PATCH", "/field-options", "fields.update", "fields field-order lead-header choices imports"),
+        ARCHIVES_LIST("GET", "/archived-leads", "archives.list", "archives"),
+        LEAD_RESTORE("POST", "/leads/:id/restore", "lead.restore", "archives"),
+        INSIGHTS_SETTINGS("GET", "/ai-settings", "insights.settings", "ai"),
+        INSIGHTS_SETTINGS_UPDATE("PATCH", "/ai-settings", "insights.settings.update", "ai"),
+        SCORING_SETTINGS("GET", "/scoring-settings", "scoring.settings", "scoring"),
+        SCORING_SETTINGS_UPDATE("PATCH", "/scoring-settings", "scoring.settings.update", "scoring"),
+        RESEARCH_SETTINGS("GET", "/lead-research-settings", "research.settings", "research"),
+        RESEARCH_SETTINGS_UPDATE("PATCH", "/lead-research-settings", "research.settings.update", "research"),
+        ASSISTANT_INDEX("GET", "/lead-assistant/index", "assistant.index", "research"),
+        ASSISTANT_REBUILD("POST", "/lead-assistant/index", "assistant.rebuild", "research"),
+        PEOPLE_MEMBERS("GET", "/members", "people.members", "access email-workspace worksheet lead-tools"),
+        PEOPLE_UPDATE("PATCH", "/members/:id", "people.update", "access"),
+        PEOPLE_INVITATIONS("GET", "/invitations", "people.invitations", "access"),
+        PEOPLE_INVITE("POST", "/invitations", "people.invite", "access"),
+        PEOPLE_REVOKE("DELETE", "/invitations/:id", "people.revoke", "access"),
+        PEOPLE_RESEND("POST", "/email/invitations/:id/resend", "people.resend", "access"),
+        LEAD_RESET_STATUS("GET", "/lead-data-reset", "lead.reset.status", "data"),
+        LEAD_RESET_PREVIEW("POST", "/lead-data-reset/preview", "lead.reset.preview", "data"),
+        LEAD_RESET_START("POST", "/lead-data-reset", "lead.reset.start", "data"),
+        LEAD_RESET_RESUME("POST", "/lead-data-reset/:id/resume", "lead.reset.resume", "data"),
+        EMAIL_SETTINGS("GET", "/email/settings", "email.settings", "email-workspace"),
+        EMAIL_SETTINGS_UPDATE("PATCH", "/email/settings", "email.settings.update", "email-workspace"),
+        EMAIL_BETA("GET", "/email/beta/settings", "email.beta", "email-workspace"),
+        EMAIL_BETA_UPDATE("PATCH", "/email/beta/settings", "email.beta.update", "email-workspace"),
+        EMAIL_PREVIEW("POST", "/email/preview", "email.preview", "email-workspace"),
+        EMAIL_TEST("POST", "/email/test", "email.test", "email-workspace"),
+        EMAIL_DELIVERIES("GET", "/email/deliveries", "email.deliveries", "email-workspace"),
         NOTIFICATIONS("GET", "/notifications", "notifications.list"),
         NOTIFICATION_READ("PATCH", "/notifications/:id", "notification.update"),
+        DELETE_TASK("DELETE", "/tasks/:id", "task.delete"),
         TASK("GET", "/tasks/:id", "task.read"),
         COMPANIES("GET", "/companies", "companies.list"),
-        SESSION("GET", "/me", "session.read"), SEARCH("GET", "/leads", "leads.list"),
-        PREFERENCES("PATCH", "/me", "preferences.update"),
+        SESSION("GET", "/me", "session.read"), SEARCH("GET", "/leads", "leads.list", "team dashboard email worksheet"),
+        PREFERENCES("PATCH", "/me", "preferences.update", "dashboard"),
         EMAIL_PREFERENCES("GET", "/email/preferences", "email.preferences.read"),
         UPDATE_EMAIL_PREFERENCES("PATCH", "/email/preferences", "email.preferences.update"),
-        POLICY("GET", "/workspace-settings", "workspace.policy.read"),
+        POLICY("GET", "/workspace-settings", "workspace.policy.read", "email-workspace"),
         UPDATE_POLICY("PATCH", "/workspace-settings", "workspace.policy.update"),
-        LEAD("GET", "/leads/:id", "lead.read"), HISTORY("GET", "/leads/:id/activities", "lead.history"),
-        SCORE("GET", "/leads/:id/score", "lead.score"), LEAD_TASKS("GET", "/leads/:id/tasks", "lead.tasks"), JOURNEY("GET", "/leads/:id/journey", "lead.journey"),
-        FILES("GET", "/leads/:id/attachments", "lead.files"),
+        LEAD("GET", "/leads/:id", "lead.read", "lead-tools"), HISTORY("GET", "/leads/:id/activities", "lead.history", "lead-tools"),
+        SCORE("GET", "/leads/:id/score", "lead.score", "lead-tools"), LEAD_TASKS("GET", "/leads/:id/tasks", "lead.tasks", "lead-tools"), JOURNEY("GET", "/leads/:id/journey", "lead.journey"),
+        FILES("GET", "/leads/:id/attachments", "lead.files", "lead-tools"),
         ADD_ACTIVITY("POST", "/leads/:id/activities", "lead.activity.add"),
-        CREATE_LEAD("POST", "/leads", "lead.create"), EDIT_LEAD("PATCH", "/leads/:id", "lead.update"),
+        CREATE_LEAD("POST", "/leads", "lead.create"), EDIT_LEAD("PATCH", "/leads/:id", "lead.update", "lead-tools"),
         CREATE_TASK("POST", "/tasks", "task.create"),
         ACCEPT_INVITATION("POST", "/invitations/:id/accept", "invitation.accept"),
         UPDATE_LEAD_TASK("PATCH", "/leads/:id/tasks/:id", "lead.task.update"),
-        FIELDS("GET", "/field-options", "field.options"), TASKS("GET", "/tasks", "tasks.list"),
+        FIELDS("GET", "/field-options", "field.options", "imports fields field-order lead-header choices research dashboard"), TASKS("GET", "/tasks", "tasks.list"),
         UPDATE_TASK("PATCH", "/tasks/:id", "task.update");
 
         final String method;
         final String route;
         final String name;
         final Pattern path;
-        Operation(String method, String route, String name) {
+        final java.util.List<String> tools;
+        Operation(String method, String route, String name) { this(method, route, name, ""); }
+        Operation(String method, String route, String name, String tools) {
+            this.tools = java.util.Arrays.asList(tools.split(" "));
             this.method = method;
             this.route = route;
             this.name = name;
@@ -223,6 +314,19 @@ public final class Telemetry {
             }
             return null;
         }
+    }
+
+    public static boolean permits(String tool, String method, String path) {
+        if (!path.matches("/[a-zA-Z0-9_.:/-]+")) return false;
+        for (Operation operation : Operation.values()) {
+            if (operation.tools.contains(tool) && operation.method.equals(method)
+                    && operation.path.matcher(API_PATH + path).matches()) return true;
+        }
+        return false;
+    }
+
+    public static synchronized void workspaceView(String title) {
+        if (sharing) Dynatrace.startView(title);
     }
 
     public static synchronized Request begin(HttpURLConnection connection) {

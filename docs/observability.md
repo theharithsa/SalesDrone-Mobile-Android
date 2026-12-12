@@ -21,6 +21,8 @@ The SDK user tag is the current signed-in rep’s email. Signed-out and sample s
 | Other supported HTTP requests | OneAgent instruments supported network clients. URL filters exclude the CRM origin and credential-provider endpoints from automatic collection. The CRM client reports sanitized request events once per attempt. |
 | Session Replay | The native replay SDK uses its Safest masking level for text fields, labels, images, web views and switches. Interactions and surrounding layout remain visible. The app does not send customer text as custom replay events. |
 
+The pipeline, worksheet, team, email, import, intelligence, device, lead administration and settings workflows use the same native API telemetry. Route templates drop query strings and substitute placeholders for record identifiers. The app gives the developer-token screen Android’s secure-window treatment.
+
 The API client never adds token contents, request or response bodies, message text, free-form comments, call metadata, search strings or actual record IDs to these event properties. For each live request the client asks the SDK for W3C trace context, forwards it to the approved HTTPS API origin, and attaches the outgoing traceparent to the sanitized HTTP event. Pending operations are discarded when the user changes identity or disables diagnostics. [Network monitoring](https://docs.dynatrace.com/latest/observe/mobile/android/06-web-request-performance) · [Grail action names](https://docs.dynatrace.com/latest/observe/mobile/android/10-user-actions)
 
 ## Google Analytics for Firebase
@@ -29,7 +31,7 @@ The native Android build uses the Android data stream for `com.salesdrone.app` i
 
 | Events | When the app sends them |
 | --- | --- |
-| `screen_view` | A native screen opens, including back navigation. Screen names come from a fixed list covering the inbox, company directory, company leads, and settings subpages. |
+| `screen_view` | A native screen opens, including back navigation. Native views and packaged workspace screens use fixed screen names. The latter report through their Android host when opened. |
 | `login`, `demo_started` | Google authentication succeeds, or the user enters the fictional demo workspace. The Google login method is `google`. |
 | `lead_searched`, `dialer_opened`, `shared_message_reviewed` | A rep submits a nonempty search, opens the system dialer, or opens a shared message for review. |
 | `lead_created`, `lead_updated` | The active workspace confirms a lead creation or edit. |

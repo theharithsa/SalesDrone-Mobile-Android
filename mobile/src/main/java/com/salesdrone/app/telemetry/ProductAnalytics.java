@@ -18,12 +18,19 @@ public final class ProductAnalytics {
         COMPANIES, COMPANY_LEADS, SETTINGS_PROFILE, SETTINGS_APPEARANCE, SETTINGS_REMINDERS, SETTINGS_EMAIL,
         SETTINGS_POLICY, SETTINGS_WEB, SETTINGS_ABOUT,
         SIGN_IN, INVITATION, TODAY, LEADS, REVIEW, TASKS, LEAD_DETAIL, WORKSPACE, LEAD_CREATE, LEAD_EDIT,
-        TASK_CREATE, TASK_COMPLETE, TASK_REOPEN, CALL_REVIEW, COMMENT_REVIEW, SHARED_MESSAGE_REVIEW,
-        NOTIFICATIONS, LEAD_PICKER
+        TASK_CREATE, TASK_EDIT, TASK_COMPLETE, TASK_REOPEN, CALL_REVIEW, COMMENT_REVIEW, SHARED_MESSAGE_REVIEW,
+        NOTIFICATIONS, LEAD_PICKER, WORKSPACE_TOOLS, LEAD_TOOLS, WORKSHEET, DEVICES, DEVELOPER, DASHBOARD, TEAM, HYGIENE, ASSISTANT, EMAIL, IMPORTS, ARCHIVES,
+        FIELDS, FIELD_ORDER, LEAD_HEADER, CHOICES, AI, SCORING, RESEARCH, ACCESS, DATA, EMAIL_WORKSPACE
+    }
+
+    public static void workspaceScreen(com.salesdrone.app.data.WorkspaceTool tool, boolean demo) {
+        Screen screen = tool == com.salesdrone.app.data.WorkspaceTool.DEVICES ? Screen.DEVICES
+                : Screen.valueOf(tool.slug.replace('-', '_').toUpperCase(Locale.ROOT));
+        events.screen(screen, demo, "WorkspaceToolActivity");
     }
 
     public enum Event {
-        LEAD_CREATED, LEAD_UPDATED, COMMENT_SAVED, CALL_LOGGED, TASK_CREATED, TASK_COMPLETED, TASK_REOPENED,
+        LEAD_CREATED, LEAD_UPDATED, COMMENT_SAVED, CALL_LOGGED, TASK_CREATED, TASK_UPDATED, TASK_DELETED, TASK_COMPLETED, TASK_REOPENED,
         LEAD_SEARCHED, DIALER_OPENED, SHARED_MESSAGE_REVIEWED, DEMO_STARTED
     }
 
@@ -108,11 +115,12 @@ public final class ProductAnalytics {
             if (allowed) send.accept(event.name().toLowerCase(Locale.ROOT), parameters(demo));
         }
 
-        synchronized void screen(Screen screen, boolean demo) {
+        synchronized void screen(Screen screen, boolean demo) { screen(screen, demo, "MainActivity"); }
+        synchronized void screen(Screen screen, boolean demo, String screenClass) {
             if (!allowed) return;
             Bundle params = parameters(demo);
             params.putString(FirebaseAnalytics.Param.SCREEN_NAME, screen.name().toLowerCase(Locale.ROOT));
-            params.putString(FirebaseAnalytics.Param.SCREEN_CLASS, "MainActivity");
+            params.putString(FirebaseAnalytics.Param.SCREEN_CLASS, screenClass);
             send.accept(FirebaseAnalytics.Event.SCREEN_VIEW, params);
         }
 

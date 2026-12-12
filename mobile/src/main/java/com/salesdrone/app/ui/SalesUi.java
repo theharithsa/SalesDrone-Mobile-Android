@@ -23,6 +23,7 @@ import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.LeadCreateInput;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
+import com.salesdrone.app.data.WorkspaceTool;
 import com.salesdrone.app.telemetry.ProductAnalytics;
 import com.salesdrone.app.telemetry.ProductAnalytics.Event;
 import com.salesdrone.app.telemetry.ProductAnalytics.Screen;
@@ -48,23 +49,27 @@ public final class SalesUi {
         boolean diagnosticsEnabled();
         void diagnostics(boolean enabled);
         void action(String action);
+        void openTool(WorkspaceTool tool, boolean dark);
+        void openLeadTool(String lead, String section, boolean dark);
         void dial(String phone, String leadId);
         boolean enterpriseCalls();
         void importCall(String leadId, String phone);
     }
 
-    private enum Route { SIGN, ROOT, INBOX, COMPANIES, COMPANY_LEADS, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
+    private enum Route { SIGN, ROOT, TOOLS, INBOX, COMPANIES, COMPANY_LEADS, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
     private static final String[] TABS = {"Today", "Leads", "Review", "Tasks"};
     private final Activity activity;
     private final Host host;
     private final Widgets w;
     private final NativeShell shell;
+    private final WelcomeScreen welcome;
     private final WorkspaceSettings workspaceSettings;
     private final SharedPreferences writes;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final int[] offsets = new int[4];
     private final Page inbox = new Page(), companies = new Page(), companyMembers = new Page();
     private String companyQuery = "", selectedCompany = "";
+    private boolean pendingInbox, restoring;
     private Route detailReturn = Route.ROOT;
     private boolean updatingNotification;
     private Screen lastReportedScreen;
@@ -123,6 +128,7 @@ public final class SalesUi {
         this.host = host;
         w = new Widgets(activity);
         shell = new NativeShell(w, this::selectTab);
+        welcome = new WelcomeScreen(w);
         SharedPreferences settings = activity.getSharedPreferences("native-appearance", Activity.MODE_PRIVATE);
         writes = activity.getSharedPreferences("native-pending-review", Activity.MODE_PRIVATE);
         workspaceSettings = new WorkspaceSettings(w, host, () -> {
@@ -131,6 +137,7 @@ public final class SalesUi {
     }
     public void start() {
         started = true;
+        restoring = true;
         authenticate(host::restore);
     }
     public void setForeground(boolean value) {
@@ -245,6 +252,7 @@ public final class SalesUi {
                 p
                 -> {
                     busy = false;
+                    restoring = false;
                     if (p == null) {
                         route = Route.SIGN;
                         draw();
@@ -271,15 +279,18 @@ public final class SalesUi {
                         tab = 2;
                     host.action("OPEN_" + TABS[tab].toUpperCase(Locale.ROOT));
                     restorePending();
-                    enter();
+                    if (pendingInbox && route == Route.ROOT && !busy && draft == null && shared.isEmpty()) openReminderInbox();
+                    else enter();
                 },
                 ex -> {
                     busy = false;
+                    restoring = false;
                     error = message(ex);
                     draw();
                 }));
     }
     private void signOut() {
+        welcome.reset();
         inbox.reset();
         detailReturn = Route.ROOT;
         epoch++;
@@ -379,6 +390,7 @@ public final class SalesUi {
                 route = Route.COMPANIES;
                 enter();
                 return true;
+            case TOOLS:
             case COMPANIES:
             case INBOX:
                 route = Route.ROOT;
@@ -459,13 +471,14 @@ public final class SalesUi {
         return switch (destination) {
             case SIGN, ROOT -> 0;
             case COMPANY_LEADS -> 2;
-            case DETAIL -> 1 + (detailReturn == Route.COMPANY_LEADS ? 2 : detailReturn == Route.INBOX ? 1 : 0);
+            case DETAIL -> 1 + (detailReturn == Route.COMPANY_LEADS ? 2 : (detailReturn == Route.INBOX || detailReturn == Route.TOOLS) ? 1 : 0);
             default -> 1;
         };
     }
 
     private NativeShell.Motion motion() {
-        String settingsDestination = route == Route.WORKSPACE ? workspacePageName() : "";
+        String settingsDestination = route == Route.WORKSPACE ? workspacePageName()
+                : route == Route.DETAIL ? leadPanel.name() : "";
         int depth = switch (route) {
             case LEAD_EDIT, TASK_EDIT -> 1 + destinationDepth(editorHome);
             case FORM -> 1 + destinationDepth(formReturn);
@@ -476,9 +489,11 @@ public final class SalesUi {
         NativeShell.Motion movement;
         if (drawnRoute == route && drawnTab == tab && drawnSettings.equals(settingsDestination))
             movement = NativeShell.Motion.SAME;
-        else if (drawnRoute == null || route == Route.SIGN || drawnRoute == Route.SIGN)
+        else if (drawnRoute == null || route == Route.SIGN)
             movement = NativeShell.Motion.REPLACE;
-        else if (drawnRoute == Route.ROOT && route == Route.ROOT)
+        else if (drawnRoute == Route.SIGN)
+            movement = NativeShell.Motion.ENTER;
+        else if (drawnRoute == route && (route == Route.ROOT || route == Route.DETAIL))
             movement = NativeShell.Motion.TAB;
         else
             movement = depth < drawnDepth ? NativeShell.Motion.BACK : NativeShell.Motion.FORWARD;
@@ -503,11 +518,11 @@ public final class SalesUi {
             case COMPANIES -> "Leads";
             case COMPANY_LEADS -> "Companies";
             case DETAIL -> detailReturn == Route.COMPANY_LEADS ? "Company leads"
-                    : detailReturn == Route.INBOX ? "Notifications" : TABS[tab];
+                    : detailReturn == Route.INBOX ? "Notifications" : detailReturn == Route.TOOLS ? "Workspace tools" : TABS[tab];
             case LEAD_EDIT, TASK_EDIT -> editorHome == Route.COMPANY_LEADS ? "Company leads"
                     : editorHome == Route.DETAIL ? "Lead" : editorHome == Route.INBOX ? "Notifications" : TABS[tab];
             case FORM -> formReturn == Route.DETAIL ? "Lead" : "Review";
-            case INBOX -> "Today";
+            case INBOX, TOOLS -> "Today";
             case PICK -> "Review";
             case WORKSPACE -> workspaceDepth() > 0 ? "Settings" : workspaceReturn == Route.DETAIL ? "Lead" : TABS[tab];
             default -> null;
@@ -537,6 +552,7 @@ public final class SalesUi {
                     default -> taskList();
                 }
             }
+            case TOOLS -> toolDirectory();
             case INBOX -> notificationList();
             case COMPANIES, COMPANY_LEADS -> companyDirectory();
             case WORKSPACE -> workspace();
@@ -564,6 +580,7 @@ public final class SalesUi {
                 case 2 -> Screen.REVIEW;
                 default -> Screen.TASKS;
             };
+            case TOOLS -> Screen.WORKSPACE_TOOLS;
             case INBOX -> Screen.NOTIFICATIONS;
             case COMPANIES -> Screen.COMPANIES;
             case COMPANY_LEADS -> Screen.COMPANY_LEADS;
@@ -571,7 +588,7 @@ public final class SalesUi {
             case WORKSPACE -> workspaceSettings.page.screen;
             case PICK -> Screen.LEAD_PICKER;
             case LEAD_EDIT -> editLead == null ? Screen.LEAD_CREATE : Screen.LEAD_EDIT;
-            case TASK_EDIT -> editTask == null ? Screen.TASK_CREATE
+            case TASK_EDIT -> editTask == null ? Screen.TASK_CREATE : editingTaskDetails ? Screen.TASK_EDIT
                     : "Completed".equals(s(editTask, "state")) ? Screen.TASK_REOPEN : Screen.TASK_COMPLETE;
             case FORM -> draft == null ? null : "call".equals(draft.kind) ? Screen.CALL_REVIEW
                     : draft.sourceShared ? Screen.SHARED_MESSAGE_REVIEW : Screen.COMMENT_REVIEW;
@@ -630,32 +647,29 @@ public final class SalesUi {
         shell.body.addView(line, Widgets.MATCH, w.dp(1));
     }
     private void signScreen() {
-        eyebrow("Sales workspace");
-        title("SalesDrone");
-        hint("Sign in to see the leads and tasks assigned to your workspace.");
-        if (busy) {
-            hint("Connecting…");
+        if (restoring) {
+            LinearLayout waiting=w.row();
+            ProgressBar progress=new ProgressBar(activity);
+            waiting.addView(progress,w.dp(22),w.dp(22));
+            TextView status=w.text("Opening your workspace…",16,w.muted,false);
+            w.pad(status,12,0,0,0);
+            status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            waiting.addView(status);
+            add(waiting,24);
             return;
         }
-        hint(error);
-        if (invitation != null) {
-            section("Workspace invitation");
-            hint("Accept to join the workspace as " + s(invitation, "role") + ".");
-            action("Accept workspace invitation", true,
-                    () -> authenticate(cb -> host.acceptInvitation(s(invitation, "id"), cb)));
-            action("Sign out", false, this::signOut);
-            return;
-        }
-        if (host.configured())
-            action("Continue with Google", true, () -> {
-                host.action("SIGN_IN");
-                authenticate(host::signIn);
-            });
-        else
-            hint("Workspace sign-in is unavailable in this build.");
-        action("Open demo workspace", !host.configured(), () -> authenticate(host::startDemo));
-        hint("The demo uses fictional records stored on this device.");
-        diagnosticsControl();
+        welcome.render(shell.body, busy, host.configured(), error, invitation == null ? null : s(invitation, "role"),
+                () -> { host.action("SIGN_IN"); authenticate(host::signIn); }, () -> authenticate(host::startDemo),
+                () -> authenticate(cb -> host.acceptInvitation(s(invitation, "id"), cb)), this::signOut,
+                this::showDiagnosticsDialog);
+    }
+
+    private void showDiagnosticsDialog() {
+        LinearLayout controls = w.column();
+        w.pad(controls, 24, 6, 24, 0);
+        diagnosticsControl(controls);
+        new AlertDialog.Builder(activity).setTitle("Usage diagnostics").setView(controls)
+                .setPositiveButton("Done", null).show();
     }
     private int workspaceDepth() {
         return workspaceSettings.page == WorkspaceSettings.Page.HOME ? 0 : 1;
@@ -663,7 +677,9 @@ public final class SalesUi {
     private String workspacePageName() { return workspaceSettings.page.name(); }
     private void workspace() { workspaceSettings.render(shell.body, profile); }
 
-    private void diagnosticsControl() {
+    private void diagnosticsControl() { diagnosticsControl(shell.body); }
+
+    private void diagnosticsControl(LinearLayout parent) {
         Switch metrics = new Switch(activity);
         metrics.setText("Usage diagnostics");
         metrics.setTextColor(w.ink);
@@ -675,12 +691,12 @@ public final class SalesUi {
             lastReportedScreen = null;
             if (on) reportVisibleScreen();
         });
-        add(metrics, 4);
-        hint(host.diagnosticsAvailable()
+        w.add(parent, metrics, 4);
+        w.add(parent, w.text(host.diagnosticsAvailable()
                 ? "Google Analytics measures screen visits and sales workflows. Dynatrace records actions, "
                         + "request timings, crash reports and session replay. Dynatrace identifies sessions "
                         + "by your signed-in email or an app-scoped device identifier."
-                : "Diagnostics are unavailable in this build.");
+                : "Diagnostics are unavailable in this build.", 15, w.muted, false), 8);
     }
     private void fetch(
             Page page, boolean more, BiConsumer<String, Result<JSONObject>> request, Runnable update) {
@@ -753,6 +769,15 @@ public final class SalesUi {
         if (!page.loading && !page.next.isEmpty() && page.error.isEmpty())
             action("Load more", false, more);
     }
+    public void openReminderInbox() {
+        pendingInbox = profile == null;
+        if (pendingInbox || busy || !cap("leads:read") || draft != null) return;
+        rememberOffset();
+        route = Route.INBOX;
+        inbox.reset();
+        loadInbox(false);
+    }
+
     private void loadInbox(boolean more) {
         fetch(inbox, more, api()::notifications, () -> {
             if (route == Route.INBOX) draw();
@@ -807,6 +832,45 @@ public final class SalesUi {
                 else draw();
             }
         }));
+    }
+
+    private void toolDirectory() {
+        title("Workspace tools");
+        toolRow(WorkspaceTool.DASHBOARD, "Pipeline, workload and sales trends");
+        toolRow(WorkspaceTool.WORKSHEET, "Filter leads, edit a batch or export a report");
+        toolRow(WorkspaceTool.TEAM, "Rep workloads and recent activity");
+        toolRow(WorkspaceTool.HYGIENE, "Find missing details and shared contacts");
+        toolRow(WorkspaceTool.ASSISTANT, "Ask questions about your leads");
+        toolRow(WorkspaceTool.EMAIL, "Read and reply to lead conversations");
+        toolRow(WorkspaceTool.IMPORTS, "Map a spreadsheet and review import results");
+    }
+
+    private void toolRow(WorkspaceTool tool, String description) {
+        if (tool.available(profile, host.isDemo()))
+            row(tool.title, description, () -> host.openTool(tool, w.dark));
+    }
+
+    public void returnedFromTool(String action, String id) {
+        lastReportedScreen = null;
+        if (profile == null) return;
+        leads.reset();
+        tasks.reset();
+        companies.reset();
+        companyMembers.reset();
+        fields = null;
+        if (cap("leads:read")) fetchFields();
+        if ("archived".equals(action)) { lead=null; showTab(1); return; }
+        if (route == Route.DETAIL && (action == null || action.isEmpty())) { openLead(leadId, leadPanel); return; }
+        if ("lead".equals(action) && cap("leads:read")) { openLead(id); return; }
+        if ("newLead".equals(action) && cap("leads:create")) { showTab(1); openLeadEdit(null); return; }
+        if ("tasks".equals(action) || "task".equals(action)) {
+            showTab(3);
+            if ("task".equals(action))
+                api().task(id, result(task -> { if (route == Route.ROOT && tab == 3) taskActions(task); },
+                        ex -> toast(message(ex))));
+            return;
+        }
+        enter();
     }
 
     private void today() {
@@ -879,6 +943,7 @@ public final class SalesUi {
                 inbox.reset();
                 loadInbox(false);
             });
+        action("Workspace tools", false, () -> { rememberOffset(); route = Route.TOOLS; draw(); });
         section("Agenda");
         if (open.isEmpty() && tasks.loaded && tasks.error.isEmpty())
             hint("No pending tasks on this page.");
@@ -1082,7 +1147,7 @@ public final class SalesUi {
         host.action("OPEN_LEAD");
         if (route != Route.DETAIL && !(route == Route.FORM && formReturn == Route.DETAIL)) {
             detailReturn = switch (route) {
-                case INBOX, COMPANY_LEADS -> route;
+                case INBOX, COMPANY_LEADS, TOOLS -> route;
                 default -> Route.ROOT;
             };
         }
@@ -1290,6 +1355,7 @@ public final class SalesUi {
         Page page = leadPages.computeIfAbsent(leadPanel, ignored -> new Page());
         section(leadPanel == LeadPanel.ACTIVITY ? "Activity timeline" : leadPanel.label);
         if (leadPanel == LeadPanel.ACTIVITY) {
+            if (!host.isDemo()) action("Activity & reminders", false, () -> host.openLeadTool(leadId, "timeline", w.dark));
             action("Show · " + activityFilter, false, () -> {
                 String[] filters = {"All", "Comments", "Calls", "Review"};
                 new AlertDialog.Builder(activity).setTitle("Show activity").setItems(filters, (dialog, i) -> {
@@ -1325,6 +1391,10 @@ public final class SalesUi {
         if (leadPanel == LeadPanel.JOURNEY && page.loaded && page.error.isEmpty() && !page.historyComplete)
             hint("Earlier stage changes may be unavailable.");
         if (shown == 0 && !page.items.isEmpty()) hint("No matching activity on these pages.");
+        if (leadPanel == LeadPanel.TASKS && !host.isDemo() && cap("assignments:write") && cap("leads:edit") && !lead.optBoolean("archived"))
+            action("Task assignments", false, () -> host.openLeadTool(leadId, "tasks", w.dark));
+        if (leadPanel == LeadPanel.FILES)
+            action("Manage files", false, () -> host.openLeadTool(leadId, "files", w.dark));
         footer(page, "No " + (leadPanel == LeadPanel.ACTIVITY ? "activity" : leadPanel == LeadPanel.JOURNEY ? "stage changes"
                 : leadPanel.label.toLowerCase(Locale.ROOT)) + " yet.", () -> loadLeadPage(leadPanel, true),
                 () -> loadLeadPage(leadPanel, false));
@@ -1378,6 +1448,9 @@ public final class SalesUi {
     }
 
     private void leadOverview() {
+        if (!host.isDemo() && !lead.optBoolean("archived") && cap("leads:edit"))
+            action("Manage lead", false, () -> host.openLeadTool(leadId, "manage", w.dark));
+
         if (fields == null) {
             hint(fieldsLoading ? "Loading workspace fields…" : error);
             if (!fieldsLoading) action("Retry workspace fields", false, () -> { fetchFields(); draw(); });
@@ -1409,6 +1482,8 @@ public final class SalesUi {
 
     private void showLeadScore() {
         section("Lead score");
+        if (!host.isDemo() && cap("leads:edit") && !lead.optBoolean("archived"))
+            action("Score details and refresh", false, () -> host.openLeadTool(leadId, "score", w.dark));
         if (!scoreError.isEmpty()) {
             hint(scoreError);
             action("Retry score", false, () -> { loadScore(); draw(); });
@@ -1823,6 +1898,7 @@ public final class SalesUi {
         if (manage && ("Pending".equals(s(t, "state")) || completed))
             dialog.setPositiveButton(completed ? "Reopen task" : "Complete task", (d, b) -> {
                 host.action("OPEN_EDIT_TASK");
+                editingTaskDetails = false;
                 editTask = t;
                 editLink = s(t, "leadId");
                 taskNote = "";
@@ -1834,11 +1910,43 @@ public final class SalesUi {
             });
         if (!s(t, "leadId").isEmpty() && cap("leads:read"))
             dialog.setNeutralButton("Open lead", (d, b) -> openLead(s(t, "leadId")));
-        dialog.show();
+        AlertDialog actions = dialog.create();
+        if (manage && (own || !completed)) {
+            LinearLayout extra = w.column();
+            w.pad(extra, 20, 4, 20, 4);
+            w.add(extra, w.button(own ? "Edit task details" : "Reschedule task", false, () -> {
+                actions.dismiss();
+                editTask = t;
+                editingTaskDetails = true;
+                taskTitle = s(t, "title");
+                taskKind = s(t, "kind");
+                taskNote = "";
+                editLink = s(t, "leadId");
+                try { originalDue = Instant.parse(s(t, "dueAt")).atZone(ZoneId.systemDefault()).toLocalDateTime(); }
+                catch (DateTimeException ex) { originalDue = null; }
+                editDue = originalDue == null ? LocalDateTime.now().plusDays(1) : originalDue;
+                editorHome = route;
+                route = Route.TASK_EDIT;
+                error = "";
+                draw();
+            }), 0);
+            if (own) w.add(extra, w.button("Delete task", false, () -> {
+                actions.dismiss();
+                new AlertDialog.Builder(activity).setTitle("Delete this task?").setMessage(s(t, "title"))
+                        .setNegativeButton("Keep task", null).setPositiveButton("Delete task", (a, b) ->
+                                submitRecord("deleteTask", s(t, "id"), s(t, "leadId"),
+                                        obj("expectedVersion", t.optInt("version")))).show();
+            }), 4);
+            actions.setView(extra);
+        }
+        actions.show();
     }
 
+    private boolean editingTaskDetails;
+    private LocalDateTime originalDue;
     private Route editorHome = Route.ROOT;
     private JSONObject editLead, editTask;
+    private String taskKind = "";
     private String editLink = "", taskTitle = "", taskNote = "";
     private LocalDateTime editDue;
     private LocalDate enquiryDate;
@@ -2103,6 +2211,7 @@ public final class SalesUi {
         editorHome = route;
         route = Route.TASK_EDIT;
         editTask = null;
+        editingTaskDetails = false;
         taskTitle = "";
         taskNote = "";
         editLink = link;
@@ -2126,6 +2235,37 @@ public final class SalesUi {
                 .show();
     }
     private void taskEdit() {
+        if (editTask != null && editingTaskDetails) {
+            boolean own = ownTask(editTask);
+            title(own ? "Edit task" : "Reschedule task");
+            if (own) input("Task title", taskTitle, false, 250, text -> taskTitle = text);
+            else hint(s(editTask, "title"));
+            if (own) action("Task type · " + ("outreach".equals(taskKind) ? "Outreach" : "Administrative"), false, () ->
+                    new AlertDialog.Builder(activity).setTitle("Task type").setItems(new String[]{"Outreach", "Administrative"},
+                            (dialog, index) -> { taskKind = index == 0 ? "outreach" : "administrative"; draw(); }).show());
+            action("Due " + editDue.format(DateTimeFormatter.ofPattern("MMM d, yyyy · h:mm a", Locale.getDefault())),
+                    false, this::chooseTime);
+            boolean rescheduled = !editDue.equals(originalDue);
+            if (rescheduled) input("Reschedule comment", taskNote, true, 500, text -> taskNote = text);
+            action("Save changes", true, () -> {
+                JSONObject body = obj("expectedVersion", editTask.optInt("version"));
+                if (own && !taskTitle.trim().equals(s(editTask, "title"))) {
+                    if (taskTitle.trim().isEmpty()) { toast("Enter a task title."); return; }
+                    put(body, "title", taskTitle.trim());
+                }
+                if (own && !taskKind.equals(s(editTask, "kind"))) put(body,"kind",taskKind);
+                if (rescheduled) {
+                    if (taskNote.trim().isEmpty()) { toast("Enter a reschedule comment."); return; }
+                    if (!editDue.isAfter(LocalDateTime.now())) { toast("Choose a future date and time."); return; }
+                    put(body, "comment", taskNote.trim());
+                    put(body, "dueAt", editDue.atZone(ZoneId.systemDefault()).toInstant().toString());
+                    put(body, "timezone", ZoneId.systemDefault().getId());
+                }
+                if (body.length() == 1) { toast("There are no changes to save."); return; }
+                submitRecord(own ? "updateTask" : "sharedTask", s(editTask, "id"), editLink, body);
+            });
+            return;
+        }
         boolean create = editTask == null, reopen = !create && "Completed".equals(s(editTask, "state"));
         title(create             ? editLink.isEmpty() ? "New reminder" : "Schedule task"
                         : reopen ? "Reopen task"
@@ -2199,10 +2339,11 @@ public final class SalesUi {
             case "createLead" -> Event.LEAD_CREATED;
             case "updateLead" -> Event.LEAD_UPDATED;
             case "createTask" -> Event.TASK_CREATED;
+            case "deleteTask" -> Event.TASK_DELETED;
             case "updateTask", "sharedTask" -> switch (s(body, "state")) {
                 case "Completed" -> Event.TASK_COMPLETED;
                 case "Pending" -> Event.TASK_REOPENED;
-                default -> null;
+                default -> Event.TASK_UPDATED;
             };
             default -> null;
         };
@@ -2300,6 +2441,7 @@ public final class SalesUi {
             case "updateLead" -> api().updateLead(id, body, key, response);
             case "createTask" -> api().createTask(body, key, response);
             case "updateTask" -> api().updateTask(id, body, key, response);
+            case "deleteTask" -> api().deleteTask(id, body, key, response);
             case "sharedTask" -> api().updateSharedTask(parent, id, body, key, response);
             default -> {
                 busy = false;

@@ -39,7 +39,7 @@ final class WorkspaceSettings {
         HOME("Settings", Screen.WORKSPACE), PROFILE("Profile", Screen.SETTINGS_PROFILE),
         APPEARANCE("Appearance & time", Screen.SETTINGS_APPEARANCE), REMINDERS("Automatic reminders", Screen.SETTINGS_REMINDERS),
         EMAIL("Email preferences", Screen.SETTINGS_EMAIL), POLICY("Workspace controls", Screen.SETTINGS_POLICY),
-        WEB("More settings on the web", Screen.SETTINGS_WEB), ABOUT("About SalesDrone", Screen.SETTINGS_ABOUT);
+        WEB("More workspace settings", Screen.SETTINGS_WEB), ABOUT("About SalesDrone", Screen.SETTINGS_ABOUT);
         final String title;
         final Screen screen;
         Page(String title, Screen screen) { this.title = title; this.screen = screen; }
@@ -169,7 +169,7 @@ final class WorkspaceSettings {
                 row("Automatic reminders", "Follow-ups from notes", () -> open(Page.REMINDERS));
                 if (!host.isDemo()) row("Email preferences", "Updates and task digests", () -> open(Page.EMAIL));
                 if (admin()) row("Workspace controls", "Export, assigned leads and feature access", () -> open(Page.POLICY));
-                if (!host.isDemo()) row("More settings on the web", "Devices, archives and workspace tools", () -> open(Page.WEB));
+                if (!host.isDemo()) row("More workspace settings", "Devices, archives and workspace tools", () -> open(Page.WEB));
                 row("About SalesDrone", "Android " + BuildConfig.VERSION_NAME, () -> open(Page.ABOUT));
                 diagnostics.run();
                 button(host.isDemo() ? "Leave demo" : "Sign out", signOut);
@@ -225,7 +225,7 @@ final class WorkspaceSettings {
                 saveButton();
             }
             case WEB -> {
-                hint("These tools open SalesDrone in your browser. Your workspace account controls access.");
+                hint("Choose a workspace setting.");
                 webRow("Notifications & devices", "notifications");
                 webRow("Archives", "archives");
                 if (admin()) {
@@ -245,6 +245,11 @@ final class WorkspaceSettings {
     }
 
     private void webRow(String label, String section) {
+        com.salesdrone.app.data.WorkspaceTool tool = com.salesdrone.app.data.WorkspaceTool.from(section);
+        if (tool != null && tool.available(profile, host.isDemo())) {
+            row(label, "Open in SalesDrone", () -> host.openTool(tool, w.dark));
+            return;
+        }
         row(label, "Opens in browser", () -> {
             if (host.isDemo()) return;
             Uri uri = Uri.parse("https://sales-drone-avinya.firebaseapp.com/settings").buildUpon()

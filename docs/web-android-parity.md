@@ -1,49 +1,45 @@
 # SalesDrone web and Android feature comparison
 
-Reviewed the deployed SalesDrone 2.16.0 sample workspace on 12 December 2026. The walkthrough included Settings, the lead worksheet, and a lead’s expanded Details & qualification and activity tabs. The web navigation, settings registry and API handlers at commit `e514979` cover additional role-gated workflows. The Android baseline is the internal Play release 1.0.2 (3). [Deployed web app](https://sales-drone-avinya.firebaseapp.com/) · [Web navigation](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/src/components/WorkspaceNavigation.tsx) · [Web application](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/src/App.tsx)
+Android 1.2.0 (5) includes all ten destinations in the SalesDrone 2.16.0 web navigation. The previous release, 1.1.0 (4), included five. This comparison uses the deployed web sample and the web navigation, settings registry and backend handlers at revision `e514979`. Access follows the signed-in member’s workspace, role, capabilities and enabled features. [Web app](https://sales-drone-avinya.firebaseapp.com/) · [Web navigation](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/src/components/WorkspaceNavigation.tsx)
 
-## Workspace destinations
+## Find a workflow
 
-Android 1.0.2 covered parts of **3 of the 10** destinations in the web navigation. **7** had no native counterpart. Version 1.1.0 adds Companies and Notifications, bringing native coverage to **5 of 10**. The table counts a destination when it has a working native workflow. The app’s Android-specific Review tab handles the system dialer and selected shared text. Settings is inventoried separately because the web opens it outside the navigation groups.
-
-| Web destination | Android 1.0.2 | Android 1.1.0 and remaining work |
-| --- | --- | --- |
-| Today | Agenda and next callback | Agenda, callback and access to the inbox. The web also has pipeline grouping, drill-down reports, dashboard insights and weekly summaries. |
-| Leads | List, basic record, call/comment entry, limited edit form | Configured lead details, qualification, linked records and editing are available. See the record comparison below. |
-| Companies | Missing | Search the scoped, paginated directory, open leads for an exact company match, and start an enquiry with its company already filled in. |
-| Tasks | Create, complete or reopen | These operations and lead-linked tasks are available. The web also supports editing task details, rescheduling, deletion and broader team assignment workflows. |
-| Email | Missing | The gated workspace for email threads and sending remains on the web. Personal email delivery settings are accessible in Android. |
-| Notifications | Missing | Open the inbox from Today, page through entries, change read status, and open the referenced lead or task. Background push delivery and device registration remain on the web. |
-| Team | Missing | Team-level performance, rep drill-down and activity reports remain on the web. |
-| Lead Hygiene | Missing | Contact matches, missing-data findings and archive review remain on the web. |
-| Lead Assistant | Missing | Natural-language queries, sourced answers and saved conversations remain on the web. |
-| Import enquiries | Missing | Spreadsheet upload, column and stage mapping, duplicate review and import history remain on the web. |
-
-## Lead records
-
-| Workflow | Android coverage in 1.1.0 |
+| Web destination | Where it lives in Android 1.2 |
 | --- | --- |
-| Contact and enquiry | Shows available contact, organisation, source, stage, enquiry dates, status and discussion fields. The form uses workspace labels, choices and supported custom field types. Reads and writes use the signed-in member’s scope. |
-| Qualification and journey | Shows the existing score and supporting evidence when available to the member, plus recorded stage history and configured stages. Recalculating scores remains a web workflow. |
-| Activity and related work | Supports comments, calls, linked tasks, and file metadata. Web-only workflows include attaching or downloading files, correcting an earlier timeline entry and email thread management. |
-| Worksheet operations | Search is available in the native app. The web remains the destination for spreadsheet export, batch edits and its full combination of filters and configurable worksheet columns. |
-| Record administration | Reassignment, outreach suppression and archiving/restoring records remain web workflows. The native app observes server restrictions on outreach. |
+| Today | The Today tab shows the agenda and next callback. Open **Workspace tools → Pipeline report** for grouping, insights and drill-downs to matching leads. |
+| Leads | Open the Leads tab for search, contact details, configured qualification fields, sales journey, calls, comments and tasks. **Workspace tools → Lead worksheet** adds search across lead fields and comments, column filters, pagination, Excel export and a reviewed batch editor. |
+| Companies | Open the company directory from Leads. Search companies, open the matching lead list or start a new enquiry for that company. |
+| Tasks | The Tasks tab and an individual lead show work in the member’s scope. Authorized reps can create, edit, reschedule, complete, reopen and delete tasks. Open a lead’s task tools to manage assignments. |
+| Notifications | Open the inbox from Today. Page through notices, mark read status and follow references to leads or tasks. **Settings → Notifications & devices** supports Android push registration, test delivery and revocation. |
+| Team | **Today → Workspace tools → Team** shows team workloads, outcomes, trends, member activity and related leads. |
+| Lead Hygiene | **Workspace tools → Lead Hygiene** opens scans, findings and review actions. AI review uses the workspace’s permissions. |
+| Lead Assistant | **Workspace tools → Lead Assistant** opens questions, sourced answers and saved conversations for authorized members. |
+| Email | **Workspace tools → Email** opens threads, compose and reply when workspace Email beta is enabled for the member. |
+| Import enquiries | **Workspace tools → Import enquiries** opens the Android file picker, parses CSV or Excel, maps columns and stages, and supports server preview, commit and import history for authorized users. |
+
+The Android Review tab also accepts explicitly shared text. A rep can select the lead, edit the comment and save it. The Play build can open the dialer and record a rep-entered call outcome. It requests neither SMS nor call-log access.
+
+## Lead details and administration
+
+The native lead view uses configured labels and field order. It supports standard and custom fields, including multiple-choice values, scores, stage history, activity and linked tasks. Lead tools add file upload/download, score refresh, eligible activity corrections, automatic reminders, task assignment, reassignment, suppression and archiving. **Settings → Archives** can restore a retained record. File transfers use Android’s system document picker. Lead uploads follow the server’s 8 MiB limit.
 
 ## Settings
 
-The web registry contains **20** sections: 7 personal/product sections and 13 marked Admin. The previous native workspace screen surfaced profile details, local dark mode, diagnostics and sign-out. It had partial counterparts for **2** catalog entries. In 1.1.0, **7** sections have native controls or content. The other **13** have browser handoffs subject to the signed-in member’s access. Opening the web uses the browser’s own SalesDrone session. The Android demo keeps its changes on the device. [Web settings registry](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/src/lib/settings-sections.json)
+All 20 web settings sections have in-app entry points. Seven use Android controls. The other 13 now open packaged workspace screens in the current SalesDrone session. [Web settings registry](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/src/lib/settings-sections.json)
 
-| Web settings | Android 1.1.0 |
+| Sections | Android implementation |
 | --- | --- |
-| Profile, About SalesDrone | Native identity, workspace role, product and version details. The extended product story is on the web. |
-| Appearance & time | Native system, light and dark themes and display time zone. Font families, accents, book mode and web display scale remain web preferences. Android respects the device font size. |
-| Automatic reminders, Email preferences | Native personal reminder rules and personal email delivery/digest schedules, according to account access. |
-| Reports & lead access, Feature access | Native Admin workspace policy controls. Version checks protect concurrent changes. |
-| Notifications & devices, Archives | Browser handoff for device registration and retained records. The native notification inbox is under Today. |
-| Field definitions, Field order, Lead page header, Choice lists | Browser handoffs for configuring the lead model. Native lead screens consume workspace field options. |
-| Dashboard insights, Lead scoring, Lead research | Browser handoffs for configuring intelligence. |
-| Developer settings, People & access, Lead data management, Email notifications | Browser handoffs for token management, membership, bulk data operations and workspace-wide email policy. |
+| Profile, About SalesDrone, Appearance & time | Native account, role, version, system/light/dark theme and display time zone. Android uses system text size. The extended product story and browser-specific reading styles remain on the web. |
+| Automatic reminders, Email preferences, Reports & lead access, Feature access | Native controls for personal schedules, delivery preferences and authorized workspace policies. |
+| Notifications & devices, Archives | Manage devices and retained leads. Enabling reminders on this Android device also requests its OS notification permission where required. |
+| Field definitions, Field order, Lead page header, Choice lists | Configure the shared lead model, ordering, header fields and workspace choices. |
+| Dashboard insights, Lead scoring, Lead research | Manage the workspace’s intelligence settings. |
+| Developer settings, People & access, Lead data management, Email notifications | Manage scoped tokens, membership, reviewed bulk changes and workspace delivery policies. Developer documentation opens in the browser. |
 
-## Android presentation
+## Presentation and verification
 
-On compact screens, four labeled Material navigation destinations share a rounded surface and an active indicator. Wider windows use a navigation rail. Tabs and parent/child screens use different transitions. An Android animation scale of zero disables app transitions. The launcher uses the SalesDrone brand mark, an adaptive background, and an Android 13+ monochrome layer. The same app identity is available to the share sheet and system app information. A 512 px Play listing asset is included under `design/android/`. [Android navigation patterns](https://developer.android.com/design/ui/mobile/guides/layout-and-content/layout-and-nav-patterns) · [Adaptive icon guidance](https://developer.android.com/develop/ui/compose/system/icon_design_adaptive)
+The illustrated sign-in adapts to portrait and wide windows. Four primary destinations share a rounded navigation bar on phones and a navigation rail on wider screens. The sign-in, workspace navigation and lead panels use Android motion settings. The launcher provides adaptive and monochrome icons. [Release walkthrough](../design/android/SalesDrone-1.2-review.mp4)
+
+Advanced screens reuse the pinned web implementation packaged with the app. An origin-restricted Android adapter handles authorization, API calls and document selection. Android System WebView or Chrome 107+ is required for these screens. The fictional demo allows local reports and workbook previews. Sending email, administering a workspace, committing an import and receiving live push require a suitably authorized live account.
+
+The release walkthrough uses fictional data on Android. Separately, 25 packaged screens and lead-tool sections rendered against an isolated instance of the SalesDrone backend with a synthetic member. That exercise included reading a saved comment, retrieving a worksheet row and previewing an import. Production Google sign-in, an authenticated save and replay playback require a separate signed-in device check.

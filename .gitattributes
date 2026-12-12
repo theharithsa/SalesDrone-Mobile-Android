@@ -1,2 +1,5 @@
 /gradlew text eol=lf
 /gradlew.bat text eol=crlf
+# The reviewed sources are in workspace-ui and the pinned parent. Preserve vendor output byte-for-byte.
+mobile/src/main/assets/workspace/assets/* -diff linguist-generated=true
+mobile/src/main/assets/workspace/third-party-licenses.txt -whitespace linguist-generated=true
