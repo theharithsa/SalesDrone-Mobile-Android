@@ -1,3 +1,42 @@
+buildscript {
+    repositories { mavenCentral() }
+    dependencies { classpath 'com.dynatrace.tools.android:gradle-plugin:8.351.1.1031' }
+}
 plugins {
     id 'com.android.application' version '9.1.1' apply false
+}
+apply plugin: 'com.dynatrace.instrumentation'
+
+dynatrace {
+    configurations {
+        salesDrone {
+            variantFilter '^crm(Debug|Release)$'
+            autoStart {
+                applicationId '72d38bc7-8431-4de2-b0c3-addb7b78d265'
+                beaconUrl 'https://bf12470wrz.bf.dynatrace.com/mbeacon'
+            }
+            userOptIn true
+            agentBehavior.startupLoadBalancing true
+            agentBehavior.startupWithGrailEnabled true
+            sessionReplay.enabled true
+            userActions.namePrivacy true
+            // The API client times CRM routes after removing lead IDs and search text.
+            // Credential providers are measured as one sign-in flow without their token URLs.
+            webRequests {
+                urlFilters '(?i)^https://sales-drone-avinya[.]firebaseapp[.]com(?::443)?(?:/.*)?$',
+                        '(?i)^https://(?:identitytoolkit|securetoken|firebaseappcheck|firebaseinstallations|oauth2)[.]googleapis[.]com(?::443)?(?:/.*)?$',
+                        '(?i)^https://(?:accounts[.]google[.]com|www[.]googleapis[.]com/identitytoolkit)(?:/.*)?$'
+            }
+        }
+        offlinePreview {
+            variantFilter '^(debug|release)$'
+            enabled false
+        }
+    }
+}
+
+// A disabled configuration still adds the SDK to the classpath. The offline
+// preview has no SDK calls and needs neither that dependency nor its permissions.
+project(':app').configurations.configureEach {
+    exclude group: 'com.dynatrace.agent'
 }

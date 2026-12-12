@@ -1,0 +1,8 @@
+// Distinct variant names restrict root instrumentation to the native client. The :app
+// design preview keeps its original debug/release variants and permission-free manifest.
+android {
+    flavorDimensions += 'client'
+    productFlavors {
+        crm { dimension 'client' }
+    }
+}

@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = 'SalesDroneAndroid'
-include ':app'
+include ':app', ':mobile'

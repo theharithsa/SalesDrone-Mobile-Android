@@ -1,0 +1,223 @@
+package com.salesdrone.app.data;
+
+import android.net.Uri;
+import android.os.Handler;
+import android.os.Looper;
+
+import com.salesdrone.app.telemetry.Telemetry;
+
+import org.json.JSONException;
+import org.json.JSONObject;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+/** API client bound to one authenticated account and one sign-in generation. */
+public final class SalesDroneApi implements WorkspaceApi {
+    interface Authorization {
+        boolean current();
+        String[] tokens(boolean refresh) throws ApiError;
+    }
+
+    private static final ExecutorService NETWORK = Executors.newFixedThreadPool(4);
+    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    interface Connections {
+        HttpURLConnection open(URL url) throws IOException;
+    }
+
+    private final Uri base;
+    private final Connections connections;
+    private final Authorization auth;
+
+    SalesDroneApi(String projectId, Authorization auth) {
+        this(projectId, auth, url -> (HttpURLConnection) url.openConnection());
+    }
+
+    SalesDroneApi(String projectId, Authorization auth, Connections connections) {
+        this.connections = connections;
+        if (!projectId.matches("[a-z][a-z0-9-]{4,28}[a-z0-9]")) throw new IllegalArgumentException("Invalid Firebase project.");
+        this.base = Uri.parse("https://" + projectId + ".firebaseapp.com/api/v1");
+        this.auth = auth;
+    }
+
+    private Uri.Builder path(String... segments) {
+        Uri.Builder builder = base.buildUpon();
+        for (String part : segments) {
+            if (part == null || part.isEmpty() || part.equals(".") || part.equals("..")
+                    || part.contains("/") || part.contains("\\")) return null;
+            builder.appendPath(part);
+        }
+        return builder;
+    }
+
+    private static void query(Uri.Builder path, String name, String value) {
+        if (path != null && value != null && !value.isEmpty()) path.appendQueryParameter(name, value);
+    }
+
+    void profile(Result<JSONObject> result) {
+        request("GET", path("me"), null, null, result);
+    }
+
+    void acceptInvitation(String id, Result<JSONObject> result) {
+        request("POST", path("invitations", id, "accept"), new JSONObject(), null, result);
+    }
+
+    @Override public void leads(String field, String search, String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("leads");
+        query(route, "field", field);
+        query(route, "search", search);
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
+    @Override public void lead(String id, Result<JSONObject> result) {
+        request("GET", path("leads", id), null, null, result);
+    }
+
+    @Override public void activities(String id, String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("leads", id, "activities");
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
+    @Override public void tasks(String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("tasks");
+        query(route, "view", "accessible");
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
+    @Override public void fieldOptions(Result<JSONObject> result) {
+        request("GET", path("field-options"), null, null, result);
+    }
+
+    @Override public void createLead(JSONObject body, String key, Result<JSONObject> result) {
+        request("POST", path("leads"), body, key, result);
+    }
+
+    @Override public void updateLead(String id, JSONObject body, String key, Result<JSONObject> result) {
+        request("PATCH", path("leads", id), body, key, result);
+    }
+
+    @Override public void addActivity(String id, JSONObject body, String key, Result<JSONObject> result) {
+        request("POST", path("leads", id, "activities"), body, key, result);
+    }
+
+    @Override public void createTask(JSONObject body, String key, Result<JSONObject> result) {
+        request("POST", path("tasks"), body, key, result);
+    }
+
+    @Override public void updateTask(String id, JSONObject body, String key, Result<JSONObject> result) {
+        request("PATCH", path("tasks", id), body, key, result);
+    }
+
+    @Override public void updateSharedTask(String leadId, String id, JSONObject body, String key, Result<JSONObject> result) {
+        request("PATCH", path("leads", leadId, "tasks", id), body, key, result);
+    }
+
+    private void request(String method, Uri.Builder route, JSONObject json, String key, Result<JSONObject> result) {
+        if (route == null) {
+            MAIN.post(() -> result.failure(new ApiError(400, "INVALID_ROUTE", "This record has an invalid identifier.")));
+            return;
+        }
+        final String url = route.build().toString();
+        final byte[] bytes = json == null ? null : json.toString().getBytes(StandardCharsets.UTF_8);
+        NETWORK.execute(() -> {
+            try {
+                JSONObject response;
+                String[] tokens = tokensForRequest(false);
+                try {
+                    response = send(method, url, bytes, key, tokens);
+                } catch (ApiError err) {
+                    // The server rejects invalid tokens in middleware before processing the write.
+                    if (!(err.status == 401 && err.code.equals("UNAUTHENTICATED")) &&
+                            !(err.status == 403 && err.code.equals("APP_CHECK"))) throw err;
+                    response = send(method, url, bytes, key, tokensForRequest(true));
+                }
+                JSONObject value = response;
+                MAIN.post(() -> {
+                    if (auth.current()) result.success(value);
+                    else result.failure(LiveSession.changed());
+                });
+            } catch (ApiError error) {
+                MAIN.post(() -> result.failure(auth.current() ? error : LiveSession.changed()));
+            }
+        });
+    }
+
+    private String[] tokensForRequest(boolean refresh) throws ApiError {
+        if (!auth.current()) throw LiveSession.changed();
+        return auth.tokens(refresh);
+    }
+
+    private JSONObject send(String method, String url, byte[] bytes, String key, String[] tokens) throws ApiError {
+        if (!auth.current()) throw LiveSession.changed();
+
+        HttpURLConnection connection = null;
+        Telemetry.Request trace = null;
+        int status = 0;
+        try {
+            connection = connections.open(new URL(url));
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(15000);
+            connection.setReadTimeout(30000);
+            connection.setUseCaches(false);
+            connection.setRequestMethod(method);
+            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Cache-Control", "no-store");
+            connection.setRequestProperty("Authorization", "Bearer " + tokens[0]);
+            connection.setRequestProperty("X-Firebase-AppCheck", tokens[1]);
+            if (key != null && !key.isEmpty()) connection.setRequestProperty("Idempotency-Key", key);
+            if (!auth.current()) throw LiveSession.changed();
+            trace = Telemetry.begin(connection);
+            if (bytes != null) {
+                connection.setDoOutput(true);
+                connection.setFixedLengthStreamingMode(bytes.length);
+                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
+            }
+            status = connection.getResponseCode();
+            if (!auth.current()) throw LiveSession.changed();
+            boolean ok = status >= 200 && status < 300;
+            String body = read(ok ? connection.getInputStream() : connection.getErrorStream());
+            if (!ok) throw serverFailure(status, body);
+            return new JSONObject(body);
+        } catch (IOException e) {
+            throw new ApiError(0, "NETWORK_ERROR", "SalesDrone could not confirm the request. Check your connection and retry.");
+        } catch (JSONException e) {
+            throw new ApiError(status, "INVALID_RESPONSE", "SalesDrone returned an unreadable response.");
+        } finally {
+            if (trace != null) trace.finish(status);
+            if (connection != null) connection.disconnect();
+        }
+    }
+
+    private static String read(InputStream stream) throws IOException {
+        if (stream == null) return "";
+        try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[8192];
+            int length;
+            while ((length = input.read(buffer)) != -1) {
+                if (output.size() + length > 8 * 1024 * 1024) throw new IOException("Response too large");
+                output.write(buffer, 0, length);
+            }
+            return output.toString("UTF-8");
+        }
+    }
+
+    private static ApiError serverFailure(int status, String body) {
+        try {
+            JSONObject error = new JSONObject(body).getJSONObject("error");
+            return new ApiError(status, error.getString("code"), error.getString("message"));
+        } catch (JSONException e) {
+            return new ApiError(status, "HTTP_ERROR", "The SalesDrone service could not complete this request.");
+        }
+    }
+}
