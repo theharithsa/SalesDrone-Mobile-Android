@@ -21,6 +21,9 @@ final class Widgets {
     static final int WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     final Activity activity;
     boolean dark;
+    float scale = 1f;
+    boolean book;
+    Typeface face = Typeface.DEFAULT;
     int paper, card, ink, muted, line, blue, pale;
 
     Widgets(Activity activity) {
@@ -28,13 +31,35 @@ final class Widgets {
     }
     void theme(boolean isDark) {
         dark = isDark;
-        paper = color(isDark ? "#121b27" : "#f6f5f0");
-        card = color(isDark ? "#192637" : "#fffefb");
+        paper = color(isDark ? "#121b27" : "#FFFFFF");
+        card = color(isDark ? "#192637" : "#FFFFFF");
         ink = color(isDark ? "#eaf1fb" : "#182b45");
         muted = color(isDark ? "#b4c0d0" : "#536277");
         line = color(isDark ? "#374558" : "#cdd1d2");
         blue = color(isDark ? "#a9cfff" : "#134784");
         pale = color(isDark ? "#284566" : "#e0ebfb");
+    }
+    void preferences(org.json.JSONObject prefs) {
+        org.json.JSONObject p = prefs == null ? new org.json.JSONObject() : prefs;
+        scale = Math.max(85, Math.min(125, p.optInt("displayScale", 100))) / 100f;
+        book = p.optBoolean("bookMode", false);
+        int font = switch (book ? "caveat" : p.optString("fontStyle", "standard")) {
+            case "inter" -> com.salesdrone.app.R.font.workspace_inter;
+            case "source-sans" -> com.salesdrone.app.R.font.workspace_source_sans;
+            case "open-sans" -> com.salesdrone.app.R.font.workspace_open_sans;
+            case "lora" -> com.salesdrone.app.R.font.workspace_lora;
+            case "source-serif" -> com.salesdrone.app.R.font.workspace_source_serif;
+            case "caveat" -> com.salesdrone.app.R.font.workspace_caveat;
+            case "patrick-hand" -> com.salesdrone.app.R.font.workspace_patrick_hand;
+            default -> com.salesdrone.app.R.font.workspace_standard;
+        };
+        face = activity.getResources().getFont(font);
+        switch (p.optString("accentPalette", "blue")) {
+            case "teal" -> { blue=color(dark ? "#9ADCC6":"#146754"); pale=color(dark ? "#234F48":"#D5F3E9"); }
+            case "plum" -> { blue=color(dark ? "#D5BCFF":"#684FA1"); pale=color(dark ? "#48365F":"#EEE5FC"); }
+            case "clay" -> { blue=color(dark ? "#FFBEA8":"#8B432D"); pale=color(dark ? "#5D3A30":"#FFE7DD"); }
+            case "monochrome" -> { blue=ink; pale=color(dark ? "#394450":"#E9ECEF"); }
+        }
     }
     static int color(String hex) {
         return Color.parseColor(hex);
@@ -75,9 +100,9 @@ final class Widgets {
     TextView text(String value, float size, int color, boolean bold) {
         TextView v = new TextView(activity);
         v.setText(value);
-        v.setTextSize(size);
+        v.setTextSize(size * scale);
         v.setTextColor(color);
-        v.setTypeface(Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL));
+        v.setTypeface(Typeface.create(face, bold ? Typeface.BOLD : Typeface.NORMAL));
         return v;
     }
     TextView heading(String value) {
@@ -91,7 +116,8 @@ final class Widgets {
         b.setAllCaps(false);
         b.setText(label);
         b.setContentDescription(null);
-        b.setTextSize(15);
+        b.setTextSize(15 * scale);
+        b.setTypeface(face);
         b.setTextColor(primary ? (dark ? paper : Color.WHITE) : blue);
         b.setMinHeight(dp(48));
         b.setMinimumHeight(dp(48));
@@ -109,7 +135,8 @@ final class Widgets {
         EditText e = new EditText(activity);
         e.setTextColor(ink);
         e.setHintTextColor(muted);
-        e.setTextSize(16);
+        e.setTextSize(16 * scale);
+        e.setTypeface(face);
         e.setInputType(InputType.TYPE_CLASS_TEXT
                 | (multi ? InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                          : InputType.TYPE_TEXT_FLAG_CAP_WORDS));

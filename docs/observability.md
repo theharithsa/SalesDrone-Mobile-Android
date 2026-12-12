@@ -1,6 +1,6 @@
 # Android observability
 
-The native SalesDrone Android app sends real user monitoring to `SalesDrone_Android` in the configured Dynatrace environment. Both its sample workspace and signed-in workspace use this frontend. The separate design preview APK has no Dynatrace runtime or Android permissions.
+The native SalesDrone Android app sends real user monitoring to `SalesDrone_Android` in the configured Dynatrace environment. Both its sample workspace and signed-in workspace use this frontend.
 
 ## Build and startup
 
@@ -19,7 +19,7 @@ The SDK user tag is the current signed-in rep’s email. Signed-out and sample s
 | Google sign-in | `salesdrone.android.authentication` reports one outcome and an elapsed time for a Google/Firebase credential attempt. A successful attempt uses the authenticated rep’s tag. |
 | API operations | CRM HTTP requests report a fixed route template, method, duration and HTTP status when available. `salesdrone.android.operation.response` records operation, outcome, status and the propagated trace ID when OneAgent supplies it. Routes include session, options, leads, timeline, invitations, tasks and lead-linked tasks. Transport failures carry a separate outcome. |
 | Other supported HTTP requests | OneAgent instruments supported network clients. URL filters exclude the CRM origin and credential-provider endpoints from automatic collection. The CRM client reports sanitized request events once per attempt. |
-| Session Replay | The native replay SDK uses its Safest masking level for text fields, labels, images, web views and switches. Interactions and surrounding layout remain visible. The app does not send customer text as custom replay events. |
+| Session Replay | The native replay SDK uses its Safest masking level for text fields, labels, images and switches. Interactions and surrounding layout remain visible. The app does not send customer text as custom replay events. |
 
 The pipeline, worksheet, team, email, import, intelligence, device, lead administration and settings workflows use the same native API telemetry. Route templates drop query strings and substitute placeholders for record identifiers. The app gives the developer-token screen Android’s secure-window treatment.
 
@@ -31,7 +31,7 @@ The native Android build uses the Android data stream for `com.salesdrone.app` i
 
 | Events | When the app sends them |
 | --- | --- |
-| `screen_view` | A native screen opens, including back navigation. Native views and packaged workspace screens use fixed screen names. The latter report through their Android host when opened. |
+| `screen_view` | A native screen opens, including back navigation. The main and workspace activities report fixed screen names when a destination opens. |
 | `login`, `demo_started` | Google authentication succeeds, or the user enters the fictional demo workspace. The Google login method is `google`. |
 | `lead_searched`, `dialer_opened`, `shared_message_reviewed` | A rep submits a nonempty search, opens the system dialer, or opens a shared message for review. |
 | `lead_created`, `lead_updated` | The active workspace confirms a lead creation or edit. |
@@ -47,7 +47,9 @@ Android 1.0.2 was exercised on an API 37 emulator. Firebase DebugView showed `sc
 
 ## Verification
 
-The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. A clean build of the design preview produced an APK with zero requested permissions. Grail received native Android user actions, fixed-name business events, a signed-in synthetic email tag, a device tag and a successful authentication event. The three cold-start privacy phases passed on an API 37 emulator. A single credential-free, read-only request to the deployed session endpoint produced one traced HTTP 401 request for `/api/v1/me`. This check did not exercise an authenticated CRM save.
+The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. Grail received native Android user actions, fixed-name business events, a signed-in synthetic email tag, a device tag and a successful authentication event. The three cold-start privacy phases passed on an API 37 emulator. A single credential-free, read-only request to the deployed session endpoint produced one traced HTTP 401 request for `/api/v1/me`. This check did not exercise an authenticated CRM save.
+
+Grail received named visits from version 1.3.0 for Today, Leads, Team, Pipeline report, Lead worksheet, Import enquiries and Workspace. Six events in the release verification window carried the anonymous device tag. The isolated Firebase Auth and independent privacy-phase checks passed on the 1.3.0 code.
 
 During the 1.2 release walkthrough, Grail received named visits to Team, Lead worksheet and Import enquiries, as well as events with the device tag. One completed device-tagged walkthrough session had `characteristics.has_replay=true` in Grail. Playback in the viewer requires a signed-in Dynatrace browser session. The optimized app opened the Google credential provider on the test device. An isolated Firebase Authentication emulator also passed synthetic Google-provider sign-in, cold-start identity restoration and sign-out. The fresh, withdrawn and restored telemetry privacy phases passed in separate processes. Production email tagging and an authenticated QA comment still need an enrolled account on a device.
 

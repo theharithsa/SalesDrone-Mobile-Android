@@ -1,4 +1,4 @@
 <resources>
     <color name="launcher_background">#EEF4FF</color>
-    <color name="launch_surface">#F6F5F0</color>
+    <color name="launch_surface">#FFFFFF</color>
 </resources>

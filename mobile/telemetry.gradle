@@ -1,5 +1,4 @@
-// Distinct variant names restrict root instrumentation to the native client. The :app
-// design preview keeps its original debug/release variants and permission-free manifest.
+// The crm variant selects the SalesDrone Dynatrace configuration.
 android {
     flavorDimensions += 'client'
     productFlavors {

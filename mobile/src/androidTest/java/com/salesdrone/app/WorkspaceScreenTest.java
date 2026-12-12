@@ -77,4 +77,32 @@ public class WorkspaceScreenTest {
         device.pressBack();
         assertTrue(device.wait(Until.hasObject(By.text("Imports & history")), 7000));
     }
+
+    @Test
+    public void lightAndDarkWorkspaceUseNativeControlsAndThemeBackgrounds() {
+        for (boolean dark : new boolean[] {false, true}) {
+            screen =
+                    runner.startActivitySync(
+                            new Intent(context, WorkspaceToolActivity.class)
+                                    .putExtra("tool", "worksheet")
+                                    .putExtra("dark", dark)
+                                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            assertTrue(device.wait(Until.hasObject(By.text("Filter leads")), 12000));
+            assertTrue(
+                    device.hasObject(By.clazz(android.widget.Button.class).text("Filter leads")));
+            assertFalse(device.hasObject(By.clazz("android.webkit.WebView")));
+            runner.runOnMainSync(
+                    () -> {
+                        android.view.ViewGroup content = screen.findViewById(android.R.id.content);
+                        android.graphics.drawable.ColorDrawable surface =
+                                (android.graphics.drawable.ColorDrawable)
+                                        content.getChildAt(0).getBackground();
+                        assertEquals(
+                                dark ? 0xff121b27 : android.graphics.Color.WHITE,
+                                surface.getColor());
+                        screen.finish();
+                    });
+            runner.waitForIdleSync();
+        }
+    }
 }

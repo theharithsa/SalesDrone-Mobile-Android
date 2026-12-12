@@ -514,6 +514,7 @@ public final class SalesUi {
             case "light" -> false;
             default -> systemDark;
         });
+        w.preferences(profile == null ? null : profile.optJSONObject("preferences"));
         String previous = switch (route) {
             case COMPANIES -> "Leads";
             case COMPANY_LEADS -> "Companies";
@@ -1060,7 +1061,19 @@ public final class SalesUi {
                     }).show());
         }
         Page page = picker ? choices : leads;
-        for (JSONObject item : page.items) leadRow(item, picker);
+        if (w.book && !picker) {
+            java.util.TreeMap<String, java.util.List<JSONObject>> index = new java.util.TreeMap<>();
+            for (JSONObject lead : page.items) {
+                String name = leadDisplayName(lead).trim();
+                String initial = name.isEmpty() ? "#" : name.substring(0, name.offsetByCodePoints(0,1)).toUpperCase(Locale.getDefault());
+                index.computeIfAbsent(initial, ignored -> new java.util.ArrayList<>()).add(lead);
+            }
+            for (var entry : index.entrySet()) {
+                section(entry.getKey());
+                entry.getValue().sort(java.util.Comparator.comparing(this::leadDisplayName, String.CASE_INSENSITIVE_ORDER));
+                for (JSONObject lead : entry.getValue()) leadRow(lead, false);
+            }
+        } else for (JSONObject item : page.items) leadRow(item, picker);
         footer(page, "No matching leads.", () -> loadLeads(picker, true), () -> loadLeads(picker, false));
     }
     private void openCompanies() {

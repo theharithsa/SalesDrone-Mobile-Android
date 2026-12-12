@@ -35,6 +35,8 @@ final class NativeShell {
     private NavigationBarView navigation;
     private boolean rail, compactLabels, navigationDark, showNavigation, headerDark;
     private float headerFontScale, navigationFontScale;
+    private int headerAccent, navigationAccent;
+    private android.graphics.Typeface headerFace;
     private String headerBack, headerInitials;
     LinearLayout body;
     ScrollView scroll;
@@ -62,12 +64,14 @@ final class NativeShell {
     void begin(Motion motion, String previous, String initials, Runnable back, Runnable workspace) {
         if (root == null) createFrame();
         root.setBackgroundColor(w.paper);
-        float fontScale = w.activity.getResources().getConfiguration().fontScale;
-        if (header.getChildCount() == 0 || headerDark != w.dark || headerFontScale != fontScale
+        float fontScale = w.activity.getResources().getConfiguration().fontScale * w.scale;
+        if (header.getChildCount() == 0 || headerDark != w.dark || headerAccent != w.blue || headerFace != w.face || headerFontScale != fontScale
                 || !Objects.equals(headerBack, previous) || !Objects.equals(headerInitials, initials)) {
             headerBack = previous;
             headerInitials = initials;
             headerDark = w.dark;
+            headerFace = w.face;
+            headerAccent = w.blue;
             headerFontScale = fontScale;
             setHeader(previous, initials, back, workspace);
         }
@@ -165,9 +169,9 @@ final class NativeShell {
         showNavigation = active >= 0;
         int width = w.activity.getResources().getConfiguration().screenWidthDp;
         boolean wide = width >= 600;
-        float fontScale = w.activity.getResources().getConfiguration().fontScale;
+        float fontScale = w.activity.getResources().getConfiguration().fontScale * w.scale;
         boolean narrowWithLargeText = width < 360 && fontScale >= 1.6f;
-        if (showNavigation && (navigation == null || wide != rail || w.dark != navigationDark
+        if (showNavigation && (navigation == null || wide != rail || w.dark != navigationDark || navigationAccent != w.blue
                 || navigationFontScale != fontScale || narrowWithLargeText != compactLabels)) {
             if (navigation != null) {
                 (rail ? root : page).removeView(navigation);
@@ -175,6 +179,7 @@ final class NativeShell {
             rail = wide;
             compactLabels = narrowWithLargeText;
             navigationDark = w.dark;
+            navigationAccent = w.blue;
             navigationFontScale = fontScale;
             createNavigation();
         }
@@ -199,8 +204,8 @@ final class NativeShell {
             navigation = bottom;
         }
         navigation.inflateMenu(R.menu.sales_destinations);
-        navigation.setElevation(0f);
-        navigation.setBackground(w.surface(w.card, 24, true));
+        navigation.setElevation(rail ? 0f : w.dp(2));
+        navigation.setBackground(w.surface(androidx.core.graphics.ColorUtils.setAlphaComponent(w.card, w.dark ? 236 : 244), 24, true));
         navigation.setClipToOutline(true);
         navigation.setLabelVisibilityMode(NavigationBarView.LABEL_VISIBILITY_LABELED);
         if (compactLabels) {

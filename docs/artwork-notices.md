@@ -1,6 +1,6 @@
 # Artwork notices
 
-The SalesDrone mark in the Android app, preview and launcher comes from the parent SalesDrone project. The callback illustration adapts the phone artwork from SalesDrone for iOS. The welcome screen uses the parent project’s “One lead, many conversations” illustration. [Original illustration](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/assets/salesdrone-guide-illustrations/01-one-lead-many-conversations.png)
+The SalesDrone mark in the Android app and launcher comes from the parent SalesDrone project. The callback illustration adapts the phone artwork from SalesDrone for iOS. The welcome screen uses the parent project’s “One lead, many conversations” illustration. [Original illustration](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/assets/salesdrone-guide-illustrations/01-one-lead-many-conversations.png)
 
 The Google sign-in mark comes from Google’s Android branding kit. [Google Identity branding guidelines](https://developers.google.com/identity/branding-guidelines)
 
@@ -51,3 +51,5 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+The About screen uses the parent project’s “The story behind each row” illustration. Interface fonts are packaged in Android font resources. Their SIL Open Font Licenses are included under [font licenses](../mobile/src/main/assets/font-licenses/).

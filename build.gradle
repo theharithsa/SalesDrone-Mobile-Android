@@ -28,15 +28,5 @@ dynatrace {
                         '(?i)^https://(?:accounts[.]google[.]com|www[.]googleapis[.]com/identitytoolkit)(?:/.*)?$'
             }
         }
-        offlinePreview {
-            variantFilter '^(debug|release)$'
-            enabled false
-        }
     }
-}
-
-// A disabled configuration still adds the SDK to the classpath. The offline
-// preview has no SDK calls and needs neither that dependency nor its permissions.
-project(':app').configurations.configureEach {
-    exclude group: 'com.dynatrace.agent'
 }

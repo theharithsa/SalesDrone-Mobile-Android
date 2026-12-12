@@ -2,7 +2,7 @@
 
 SalesDrone gives a rep access to their workspace leads, callbacks, tasks and conversation history. The native Android app uses the same authenticated API as [SalesDrone CRM](https://github.com/theharithsa/SalesDrone) and the [iOS app](https://github.com/theharithsa/SalesDrone-Mobile-iOS).
 
-[Watch the Android 1.2 walkthrough](design/android/SalesDrone-1.2-review.mp4) · [Compare Android with the web app](docs/web-android-parity.md)
+[Watch the 1 min 49 s native Android walkthrough](design/android/SalesDrone-1.3-native-review.mp4) · [Compare Android with the web app](docs/web-android-parity.md)
 
 ## Run the app
 
@@ -32,25 +32,27 @@ Google Play manages the app-signing keys for `com.salesdrone.app`. Firebase App 
 - **Tasks** supports creating, editing, rescheduling, completing, reopening and deleting eligible personal or lead-linked work.
 - **Log a call** from a lead, or open the system dialer and record the outcome on return. The rep supplies the outcome.
 
+Light mode uses a pure white background from launch through workspace settings. The rounded phone navigation adapts to a rail on larger screens. Workspace appearance preferences include font, text size, accent and dark mode.
+
 The regular app processes selected share text and requests no SMS or call-log permissions. An optional internal debug build can review recent call metadata for one selected lead after the rep grants access. It requires `-PsalesdroneEnterpriseCalls=true` at build time and an authenticated workspace session. Release variants omit call-log permission. Google Play reviews eligibility for enterprise call-log access separately. [Google Play permission policy](https://support.google.com/googleplay/android-developer/answer/10208820?hl=en)
 
 ## Release build
 
 The `mobile` release uses R8 full mode with code and resource shrinking. The Android App Bundle contains the optimization metadata and mapping file Google Play uses for analysis and crash deobfuscation. To compare bundles locally, run Google’s Android CLI with `android analyze --analysis=optimization -f json path/to/release.aab`. [Google Play’s DEX metrics](https://developer.android.com/google/play/vitals/code-optimization)
 
-Google Play made version 1.2.0 (5) available on the internal track on 12 December 2026. The bundle explorer rated its DEX optimization **High**. [View the Play Console report](design/android/Play-1.2-dex.jpg)
+Google Play made 1.3.0 (6) available to internal testers on 12 December 2026. It rates DEX optimization **High** and reports **80% obfuscation**. [Build 6 Play Console report](design/android/Play-1.3-dex.jpg) · [Build 5 report](design/android/Play-1.2-dex.jpg)
 
-| DEX measure | Google Play 1.1.0 (4) | Google Play 1.2.0 (5) | Signed 1.2.0 bundle analyzed with Google’s Android CLI |
-| --- | ---: | ---: | ---: |
-| Optimization rating | Low | High | R8 full mode |
-| Optimization percentage | — | — | 80.17% |
-| Obfuscation percentage | 2% | 79% | 80.67% |
-| Shrinking percentage | — | — | 80.66% |
-| Uncompressed DEX | 23.7 MB | 4.18 MB | 4,177,968 bytes |
+| DEX measure | Play 1.1.0 (4) | Play 1.2.0 (5) | Play 1.3.0 (6) | Signed 1.3.0 bundle, Google Android CLI |
+| --- | ---: | ---: | ---: | ---: |
+| Optimization rating | Low | High | High | R8 full mode |
+| Optimization percentage | — | — | — | 81.22% |
+| Obfuscation percentage | 2% | 79% | 80% | 81.72% |
+| Shrinking percentage | — | — | — | 81.71% |
+| Uncompressed DEX | 23.7 MB | 4.18 MB | 4.25 MB | 4,246,200 bytes |
 
-A dash is an empty field in Play Console. The analyzer matched the signed DEX checksum to the R8 metadata. Uncompressed DEX fell 82.4% from build 4’s 23,721,732 bytes. Build 5 also has its ReTrace mapping and the matching AndroidX DataStore native symbol tables for all four shipped architectures in Play. The resource shrinker retains the sign-in client ID used by Android Credential Manager.
+A dash indicates an empty field in Play Console. The Android CLI matched build 6’s signed DEX checksum to its R8 metadata. Google Play has the ReTrace mapping and matching AndroidX DataStore native symbol tables for all four architectures. The resource shrinker retains the sign-in client ID used by Android Credential Manager.
 
-Advanced screens run inside the app and use the existing Android authentication session. Their assets are checked in, so an Android build works without Node. To rebuild these assets from the pinned [SalesDrone web source](https://github.com/theharithsa/SalesDrone/tree/e514979f37d3a0b85568a6ffbef7199d4ee5895d), use Node 24.15 or later in the 24.x series and run `python3 workspace-ui/build.py`. The builder creates a temporary checkout and installs its locked dependencies.
+The workspace uses Android views, native dialogs and the system document picker. Reports, the worksheet, lead administration, Email, imports and settings share the current rep’s authenticated session. The Gradle project builds the app directly from Java and Android resources.
 
 ## Monitoring
 
@@ -60,9 +62,7 @@ Google Analytics for Firebase measures screen visits, sign-in, and lead, call, c
 
 | Path | Purpose |
 | --- | --- |
-| `mobile/` | Android CRM client, packaged workspace screens, local demo, Firebase integration and Android device tests |
-| `workspace-ui/` | Source for the Android adapter and a reproducible build of the pinned SalesDrone web components |
-| `app/` | Original offline WebView design preview, installable beside the native app |
+| `mobile/` | Native Android CRM screens, local demo, Firebase integration and device tests |
 | `design/android/` | Android design board, navigation detail and recordings |
 | `docs/` | Data model, API contract and observability notes |
 
@@ -70,4 +70,4 @@ Google Analytics for Firebase measures screen visits, sign-in, and lead, call, c
 
 [Call and comment walkthrough](design/android/SalesDrone-native-walkthrough.mp4) · [Design walkthrough](design/android/SalesDrone-Android-walkthrough.mp4) · [Navigation in light and dark](design/android/SalesDrone-Android-navigation.png) · [Product and API contract](docs/product-and-api.md)
 
-For the original browser-based design, open [index.html](app/src/main/assets/preview/index.html) from a local checkout. The repository follows the issue and pull-request workflow from [App Launchpad](https://github.com/theharithsa/app-launchpad-template/blob/bad1c398767d43630b45617cdf18d984ed3606b1/.agents/skills/app-launchpad/SKILL.md).
+The repository follows the issue and pull-request workflow from [App Launchpad](https://github.com/theharithsa/app-launchpad-template/blob/bad1c398767d43630b45617cdf18d984ed3606b1/.agents/skills/app-launchpad/SKILL.md).
