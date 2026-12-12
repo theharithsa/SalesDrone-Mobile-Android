@@ -20,12 +20,17 @@ android {
         minSdk 29
         targetSdk 37
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        versionCode 4
-        versionName '1.1.0'
+        versionCode 5
+        versionName '1.2.0'
         buildConfigField 'boolean', 'ENTERPRISE_CALLS', 'false'
     }
     buildFeatures { buildConfig true }
     buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt')
+        }
         debug { buildConfigField 'boolean', 'ENTERPRISE_CALLS', enterpriseCalls.toString() }
     }
     if (enterpriseCalls) {
@@ -43,10 +48,12 @@ dependencies {
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
     implementation 'com.google.android.material:material:1.14.0'
+    implementation 'androidx.webkit:webkit:1.18.0'
     implementation 'androidx.core:core-splashscreen:1.2.0'
     implementation platform('com.google.firebase:firebase-bom:35.3.0')
     implementation 'com.google.firebase:firebase-analytics'
     implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-messaging'
     implementation 'com.google.firebase:firebase-appcheck-playintegrity'
     implementation 'androidx.credentials:credentials:1.6.0'
     implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'

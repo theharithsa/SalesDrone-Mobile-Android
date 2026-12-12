@@ -197,6 +197,38 @@ public class SalesDroneApiTest {
         assertTrue(auth.refreshes.isEmpty());
     }
 
+    @Test public void workspaceOperationsUseTheNativeSessionAndPreserveIdempotency() throws Exception {
+        ok();
+        JSONObject body = new JSONObject().put("question","Synthetic workspace question");
+        call(r -> api.workspaceRequest(WorkspaceTool.ASSISTANT,"POST","/lead-assistant/conversations/test/questions",body,"test-key",r));
+        RecordedConnection request = requests.get(0);
+        assertEquals("/api/v1/lead-assistant/conversations/test/questions",request.getURL().getPath());
+        assertEquals("test-key", request.getRequestProperty("Idempotency-Key"));
+        assertNotNull(request.getRequestProperty("X-Firebase-AppCheck"));
+        assertEquals(body.toString(),request.output.toString("UTF-8"));
+        assertEquals(400,expectError(r -> api.workspaceRequest(WorkspaceTool.TEAM,"POST","/imports/preview",body,"key",r)).status);
+        assertEquals(1,requests.size());
+    }
+
+    @Test public void fileTransferPreservesBytesAndUsesTheRegisteredApiOrigin() throws Exception {
+        ok();
+        byte[] payload = new byte[]{0,(byte)255,7,10};
+        CountDownLatch done = new CountDownLatch(1);
+        String[] response = {null};
+        api.fileContent("lead-a","file-b",payload,new Result<>() {
+            public void success(byte[] value) { response[0]=new String(value, StandardCharsets.UTF_8); done.countDown(); }
+            public void failure(ApiError e) { done.countDown(); }
+        });
+        assertTrue(done.await(5,TimeUnit.SECONDS));
+        assertEquals("{\"ok\":true}",response[0]);
+        RecordedConnection sent=requests.get(0);
+        assertEquals("PUT",sent.getRequestMethod());
+        assertArrayEquals(payload,sent.output.toByteArray());
+        assertEquals("application/octet-stream",sent.getRequestProperty("Content-Type"));
+        assertEquals("/api/v1/leads/lead-a/attachments/file-b/content",sent.getURL().getPath());
+        assertNotNull(sent.getRequestProperty("X-Firebase-AppCheck"));
+    }
+
     private void ok() { replies.add(new Reply(200, "{\"ok\":true}", null)); }
 
     private void error(int status, String code) {

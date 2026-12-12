@@ -22,7 +22,7 @@ import java.util.function.IntConsumer;
 
 /** Persistent screen chrome. Only a destination change replaces the scrolling page. */
 final class NativeShell {
-    enum Motion { SAME, REPLACE, TAB, FORWARD, BACK }
+    enum Motion { SAME, REPLACE, ENTER, TAB, FORWARD, BACK }
     private static final int[] TABS = {R.id.nav_today, R.id.nav_leads, R.id.nav_review, R.id.nav_tasks};
     private static final int MATCH = Widgets.MATCH, WRAP = Widgets.WRAP;
     private static final PathInterpolator ENTER = new PathInterpolator(.2f, 0f, 0f, 1f);
@@ -147,11 +147,13 @@ final class NativeShell {
         int direction = viewport.getLayoutDirection() == View.LAYOUT_DIRECTION_RTL ? -1 : 1;
         if (motion == Motion.BACK) direction = -direction;
         scroll.setAlpha(0f);
-        scroll.setTranslationX(tab ? 0 : direction * w.dp(28));
+        boolean enter = motion == Motion.ENTER;
+        scroll.setTranslationY(enter ? w.dp(18) : 0);
+        scroll.setTranslationX(enter || tab ? 0 : direction * w.dp(28));
         scroll.setScaleX(tab ? .985f : 1f);
         scroll.setScaleY(tab ? .985f : 1f);
-        scroll.animate().alpha(1f).translationX(0f).scaleX(1f).scaleY(1f)
-                .setDuration(tab ? 200 : 235).setInterpolator(ENTER).start();
+        scroll.animate().alpha(1f).translationX(0f).translationY(0f).scaleX(1f).scaleY(1f)
+                .setDuration(enter ? 290 : tab ? 200 : 235).setInterpolator(ENTER).start();
         old.animate().alpha(0f).translationX(tab ? 0 : -direction * w.dp(10))
                 .setDuration(100).withEndAction(() -> {
                     viewport.getOverlay().remove(old);

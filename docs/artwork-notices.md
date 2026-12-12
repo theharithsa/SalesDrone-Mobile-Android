@@ -1,6 +1,10 @@
 # Artwork notices
 
-The SalesDrone mark in the Android app, preview and launcher comes from the parent SalesDrone project. The callback illustration adapts the phone artwork from SalesDrone for iOS. The following notices apply to the respective assets.
+The SalesDrone mark in the Android app, preview and launcher comes from the parent SalesDrone project. The callback illustration adapts the phone artwork from SalesDrone for iOS. The welcome screen uses the parent project’s “One lead, many conversations” illustration. [Original illustration](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/assets/salesdrone-guide-illustrations/01-one-lead-many-conversations.png)
+
+The Google sign-in mark comes from Google’s Android branding kit. [Google Identity branding guidelines](https://developers.google.com/identity/branding-guidelines)
+
+The following notices apply to the SalesDrone assets.
 
 [SalesDrone brand mark](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/public/brand/salesdrone-mark.png) · [iOS callback artwork](https://github.com/theharithsa/SalesDrone-Mobile-iOS/blob/c0310c11d017eb2284fa365ed709ece21db1aa03/design/ios/artwork/phone-day.svg)
 

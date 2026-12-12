@@ -24,13 +24,14 @@ import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.LiveSession;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
+import com.salesdrone.app.data.WorkspaceTool;
 import com.salesdrone.app.telemetry.ProductAnalytics;
 import com.salesdrone.app.telemetry.Telemetry;
 import com.salesdrone.app.ui.SalesUi;
 import org.json.JSONObject;
 
 public final class MainActivity extends Activity implements SalesUi.Host {
-    private static final int DIAL = 4201;
+    private static final int DIAL = 4201, WORKSPACE_TOOL = 4202;
     private LiveSession live;
     private DemoWorkspace sample;
     private SalesUi ui;
@@ -108,6 +109,9 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         receive(intent);
     }
     private void receive(Intent intent) {
+        if (intent != null && "com.salesdrone.app.OPEN_INBOX".equals(intent.getAction())) {
+            ui.openReminderInbox(); return;
+        }
         if (intent == null || !Intent.ACTION_SEND.equals(intent.getAction())
                 || !"text/plain".equals(intent.getType()))
             return;
@@ -125,6 +129,14 @@ public final class MainActivity extends Activity implements SalesUi.Host {
             return;
         }
         ui.receiveSharedText(text.toString());
+    }
+    @Override public void openLeadTool(String id, String section, boolean dark) {
+        startActivityForResult(new Intent(this, WorkspaceToolActivity.class).putExtra("tool", WorkspaceTool.LEAD_TOOLS.slug)
+                .putExtra("lead",id).putExtra("section",section).putExtra("dark", dark), WORKSPACE_TOOL);
+    }
+    @Override public void openTool(WorkspaceTool tool, boolean dark) {
+        startActivityForResult(new Intent(this, WorkspaceToolActivity.class)
+                .putExtra("tool", tool.slug).putExtra("dark", dark), WORKSPACE_TOOL);
     }
     @Override
     public boolean isDemo() {
@@ -148,6 +160,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override
     public void startDemo(Result<JSONObject> result) {
         sessionGeneration++;
+        ReminderPush.forget(this);
         live.signOut();
         mode.edit().putBoolean("demo", true).apply();
         identifyCurrentUser();
@@ -193,6 +206,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         sessionGeneration++;
         dialLead = null;
         callReview.clear();
+        ReminderPush.forget(this);
         mode.edit().remove("demo").apply();
         live.signOut();
         Telemetry.clearSession();
@@ -276,7 +290,10 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
-        if (request == DIAL && dialLead != null) {
+        if (request == WORKSPACE_TOOL) {
+            ui.returnedFromTool(result == RESULT_OK && data != null ? data.getStringExtra("action") : "",
+                    result == RESULT_OK && data != null ? data.getStringExtra("record") : "");
+        } else if (request == DIAL && dialLead != null) {
             String id = dialLead;
             dialLead = null;
             ui.resumeCall(id);

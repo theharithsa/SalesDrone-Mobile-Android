@@ -28,6 +28,7 @@ public interface WorkspaceApi {
     void updateLead(String id, JSONObject body, String key, Result<JSONObject> result);
     void addActivity(String id, JSONObject body, String key, Result<JSONObject> result);
     void createTask(JSONObject body, String key, Result<JSONObject> result);
+    void deleteTask(String id, JSONObject body, String key, Result<JSONObject> result);
     void updateTask(String id, JSONObject body, String key, Result<JSONObject> result);
     void updateSharedTask(String leadId, String taskId, JSONObject body, String key, Result<JSONObject> result);
 }

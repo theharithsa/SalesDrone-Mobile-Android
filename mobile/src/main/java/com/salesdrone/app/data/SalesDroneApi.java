@@ -181,6 +181,10 @@ public final class SalesDroneApi implements WorkspaceApi {
         request("POST", path("tasks"), body, key, result);
     }
 
+    @Override public void deleteTask(String id, JSONObject body, String key, Result<JSONObject> result) {
+        request("DELETE", path("tasks", id), body, key, result);
+    }
+
     @Override public void updateTask(String id, JSONObject body, String key, Result<JSONObject> result) {
         request("PATCH", path("tasks", id), body, key, result);
     }
@@ -189,26 +193,51 @@ public final class SalesDroneApi implements WorkspaceApi {
         request("PATCH", path("leads", leadId, "tasks", id), body, key, result);
     }
 
+    public void workspaceRequest(WorkspaceTool tool, String method, String relative, JSONObject body,
+            String key, Result<JSONObject> result) {
+        Uri uri = tool.route(method, relative);
+        if (uri == null || (key != null && !key.matches("[A-Za-z0-9._:-]{1,128}"))) {
+            MAIN.post(() -> result.failure(new ApiError(400, "INVALID_ROUTE", "This operation is unavailable here.")));
+            return;
+        }
+        Uri.Builder route = path(uri.getPathSegments().toArray(new String[0]));
+        if (route != null) route.encodedQuery(uri.getEncodedQuery());
+        request(method, route, body, key, result);
+    }
+
     private void request(String method, Uri.Builder route, JSONObject json, String key, Result<JSONObject> result) {
+        byte[] bytes = json == null ? null : json.toString().getBytes(StandardCharsets.UTF_8);
+        exchange(method, route, bytes, "application/json; charset=utf-8", key,
+                data -> new JSONObject(new String(data, StandardCharsets.UTF_8)), result);
+    }
+
+    public void fileContent(String leadId, String attachmentId, byte[] upload, Result<byte[]> result) {
+        exchange(upload == null ? "GET" : "PUT", path("leads", leadId, "attachments", attachmentId, "content"),
+                upload, "application/octet-stream", null, data -> data, result);
+    }
+
+    private interface Decoder<T> { T read(byte[] bytes) throws JSONException; }
+
+    private <T> void exchange(String method, Uri.Builder route, byte[] bytes, String contentType, String key,
+            Decoder<T> decoder, Result<T> result) {
         if (route == null) {
             MAIN.post(() -> result.failure(new ApiError(400, "INVALID_ROUTE", "This record has an invalid identifier.")));
             return;
         }
-        final String url = route.build().toString();
-        final byte[] bytes = json == null ? null : json.toString().getBytes(StandardCharsets.UTF_8);
+        String url = route.build().toString();
         NETWORK.execute(() -> {
             try {
-                JSONObject response;
+                T response;
                 String[] tokens = tokensForRequest(false);
                 try {
-                    response = send(method, url, bytes, key, tokens);
+                    response = send(method, url, bytes, contentType, key, tokens, decoder);
                 } catch (ApiError err) {
                     // The server rejects invalid tokens in middleware before processing the write.
                     if (!(err.status == 401 && err.code.equals("UNAUTHENTICATED")) &&
                             !(err.status == 403 && err.code.equals("APP_CHECK"))) throw err;
-                    response = send(method, url, bytes, key, tokensForRequest(true));
+                    response = send(method, url, bytes, contentType, key, tokensForRequest(true), decoder);
                 }
-                JSONObject value = response;
+                T value = response;
                 MAIN.post(() -> {
                     if (auth.current()) result.success(value);
                     else result.failure(LiveSession.changed());
@@ -224,7 +253,7 @@ public final class SalesDroneApi implements WorkspaceApi {
         return auth.tokens(refresh);
     }
 
-    private JSONObject send(String method, String url, byte[] bytes, String key, String[] tokens) throws ApiError {
+    private <T> T send(String method, String url, byte[] bytes, String contentType, String key, String[] tokens, Decoder<T> decoder) throws ApiError {
         if (!auth.current()) throw LiveSession.changed();
 
         HttpURLConnection connection = null;
@@ -237,7 +266,7 @@ public final class SalesDroneApi implements WorkspaceApi {
             connection.setReadTimeout(30000);
             connection.setUseCaches(false);
             connection.setRequestMethod(method);
-            connection.setRequestProperty("Accept", "application/json");
+            connection.setRequestProperty("Accept", contentType.equals("application/octet-stream") ? "*/*" : "application/json");
             connection.setRequestProperty("Cache-Control", "no-store");
             connection.setRequestProperty("Authorization", "Bearer " + tokens[0]);
             connection.setRequestProperty("X-Firebase-AppCheck", tokens[1]);
@@ -247,15 +276,15 @@ public final class SalesDroneApi implements WorkspaceApi {
             if (bytes != null) {
                 connection.setDoOutput(true);
                 connection.setFixedLengthStreamingMode(bytes.length);
-                connection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
+                connection.setRequestProperty("Content-Type", contentType);
                 try (OutputStream output = connection.getOutputStream()) { output.write(bytes); }
             }
             status = connection.getResponseCode();
             if (!auth.current()) throw LiveSession.changed();
             boolean ok = status >= 200 && status < 300;
-            String body = read(ok ? connection.getInputStream() : connection.getErrorStream());
-            if (!ok) throw serverFailure(status, body);
-            return new JSONObject(body);
+            byte[] body = read(ok ? connection.getInputStream() : connection.getErrorStream());
+            if (!ok) throw serverFailure(status, new String(body, StandardCharsets.UTF_8));
+            return decoder.read(body);
         } catch (IOException e) {
             throw new ApiError(0, "NETWORK_ERROR", "SalesDrone could not confirm the request. Check your connection and retry.");
         } catch (JSONException e) {
@@ -266,8 +295,8 @@ public final class SalesDroneApi implements WorkspaceApi {
         }
     }
 
-    private static String read(InputStream stream) throws IOException {
-        if (stream == null) return "";
+    private static byte[] read(InputStream stream) throws IOException {
+        if (stream == null) return new byte[0];
         try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             int length;
@@ -275,7 +304,7 @@ public final class SalesDroneApi implements WorkspaceApi {
                 if (output.size() + length > 8 * 1024 * 1024) throw new IOException("Response too large");
                 output.write(buffer, 0, length);
             }
-            return output.toString("UTF-8");
+            return output.toByteArray();
         }
     }
 

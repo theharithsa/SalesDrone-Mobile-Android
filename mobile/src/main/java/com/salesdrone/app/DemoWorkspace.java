@@ -147,6 +147,11 @@ final class DemoWorkspace implements WorkspaceApi {
         });
     }
 
+    void reportSample(Result<JSONObject> result) {
+        run(result, db -> object("leads", db.getJSONArray("leads"), "tasks", db.getJSONArray("tasks"),
+                "activities", db.getJSONArray("activities")));
+    }
+
     private void write(
             String route, JSONObject body, String key, Result<JSONObject> result, Request change) {
         run(result, db -> {
@@ -335,6 +340,7 @@ final class DemoWorkspace implements WorkspaceApi {
                 JSONObject row = rows.getJSONObject(i);
                 if (!id.equals(row.optString("leadId"))) continue;
                 if (collection == LeadCollection.TASKS) {
+                    if (row.optBoolean("deleted")) continue;
                     row.put("responsible", object("id", UID, "name", "Jordan Diaz"));
                     row.put("sharedLeadContext", id);
                 }
@@ -509,6 +515,17 @@ final class DemoWorkspace implements WorkspaceApi {
         bump(row);
         return row;
     }
+    public void deleteTask(String id, JSONObject body, String key, Result<JSONObject> result) {
+        write("tasks/delete/" + id, body, key, result, db -> {
+            JSONObject row = find(db, "tasks", id);
+            checkVersion(row, body);
+            if (!UID.equals(row.optString("recipientUid"))) throw new ApiError(403, "FORBIDDEN", "This task belongs to another member.");
+            row.put("deleted", true).put("state", "Cancelled");
+            bump(row);
+            return object("ok", true);
+        });
+    }
+
     public void updateTask(String id, JSONObject body, String key, Result<JSONObject> result) {
         write("tasks/" + id, body, key, result, db -> editTask(db, id, body));
     }
