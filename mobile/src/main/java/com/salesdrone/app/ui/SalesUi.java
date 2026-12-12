@@ -1,0 +1,1426 @@
+package com.salesdrone.app.ui;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.app.DatePickerDialog;
+import android.app.TimePickerDialog;
+import android.content.SharedPreferences;
+import android.content.res.Configuration;
+import android.graphics.Color;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.Editable;
+import android.text.InputFilter;
+import android.text.TextWatcher;
+import android.view.Gravity;
+import android.view.View;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import com.salesdrone.app.R;
+import com.salesdrone.app.data.ApiError;
+import com.salesdrone.app.data.Result;
+import com.salesdrone.app.data.WorkspaceApi;
+import java.time.*;
+import java.time.format.DateTimeFormatter;
+import java.util.*;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
+import org.json.*;
+
+public final class SalesUi {
+    public interface Host {
+        boolean configured();
+        boolean isDemo();
+        WorkspaceApi workspaceApi();
+        void restore(Result<JSONObject> callback);
+        void signIn(Result<JSONObject> callback);
+        void acceptInvitation(String id, Result<JSONObject> callback);
+        void startDemo(Result<JSONObject> callback);
+        void signOut();
+        void appearance(boolean dark);
+        boolean diagnosticsAvailable();
+        boolean diagnosticsEnabled();
+        void diagnostics(boolean enabled);
+        void action(String action);
+        void dial(String phone, String leadId);
+        boolean enterpriseCalls();
+        void importCall(String leadId, String phone);
+    }
+
+    private enum Route { SIGN, ROOT, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
+    private static final String[] TABS = {"Today", "Leads", "Review", "Tasks"};
+    private final Activity activity;
+    private final Host host;
+    private final Widgets w;
+    private final NativeShell shell;
+    private final SharedPreferences settings, writes;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final int[] offsets = new int[4];
+    private Route route = Route.SIGN, workspaceReturn = Route.ROOT, formReturn = Route.ROOT;
+    private JSONObject profile, lead, fields, invitation;
+    private String leadId = "", query = "", find = "", searchField = "name", error = "", shared = "";
+    private int tab, epoch, detailStamp;
+    private boolean busy, started, fieldsLoading, detailLoading, taskCompleted;
+    private Draft draft;
+    private final Page leads = new Page(), tasks = new Page(), timeline = new Page(), choices = new Page();
+
+    private static final class Page {
+        final ArrayList<JSONObject> items = new ArrayList<>();
+        boolean loaded, loading;
+        String next = "", error = "";
+        int stamp;
+        void reset() {
+            stamp++;
+            items.clear();
+            loaded = loading = false;
+            next = error = "";
+        }
+    }
+    private static final class Draft {
+        String kind, notes = "", outcome = "", leadId = "", leadName = "", message = "", key = "",
+                     sourceText = "";
+        int version, duration = -1;
+        boolean sourceShared, locked, stale;
+        JSONObject sent;
+        Draft(String type) {
+            kind = type;
+        }
+    }
+
+    public SalesUi(Activity activity, Host host) {
+        this.activity = activity;
+        this.host = host;
+        w = new Widgets(activity);
+        shell = new NativeShell(w);
+        settings = activity.getSharedPreferences("native-appearance", Activity.MODE_PRIVATE);
+        writes = activity.getSharedPreferences("native-pending-review", Activity.MODE_PRIVATE);
+    }
+    public void start() {
+        started = true;
+        authenticate(host::restore);
+    }
+    public void saveState(Bundle b) {
+        b.putInt("sales-tab", tab);
+        rememberOffset();
+        b.putIntArray("sales-scroll", offsets);
+    }
+    public void restoreState(Bundle b) {
+        tab = Math.max(0, Math.min(3, b.getInt("sales-tab", 0)));
+        int[] a = b.getIntArray("sales-scroll");
+        if (a != null && a.length == 4)
+            System.arraycopy(a, 0, offsets, 0, 4);
+    }
+    public void onConfigurationChanged() {
+        if (started) {
+            rememberOffset();
+            draw();
+        }
+    }
+    private void rememberOffset() {
+        if (route == Route.ROOT && shell.scroll != null)
+            offsets[tab] = shell.scroll.getScrollY();
+    }
+    private WorkspaceApi api() {
+        return host.workspaceApi();
+    }
+    private static String s(JSONObject o, String k) {
+        return o == null || o.isNull(k) ? "" : o.optString(k, "");
+    }
+    private static JSONObject obj(Object... pairs) {
+        JSONObject o = new JSONObject();
+        try {
+            for (int i = 0; i < pairs.length; i += 2) o.put((String) pairs[i], pairs[i + 1]);
+        } catch (JSONException e) {
+            throw new IllegalArgumentException(e);
+        }
+        return o;
+    }
+    private static String join(String... parts) {
+        ArrayList<String> a = new ArrayList<>();
+        for (String v : parts)
+            if (v != null && !v.isEmpty())
+                a.add(v);
+        return String.join(" · ", a);
+    }
+    private String scope() {
+        return (host.isDemo() ? "sample/" : "live/")
+                + s(profile == null ? null : profile.optJSONObject("identity"), "uid");
+    }
+    private boolean cap(String name) {
+        JSONObject member = profile == null ? null : profile.optJSONObject("member");
+        JSONArray caps = member == null ? null : member.optJSONArray("capabilities");
+        if (caps != null && member.optBoolean("active"))
+            for (int i = 0; i < caps.length(); i++)
+                if (name.equals(caps.optString(i)))
+                    return true;
+        return false;
+    }
+    private static String date(String raw, boolean time) {
+        if (raw.isEmpty())
+            return "";
+        try {
+            ZonedDateTime z = OffsetDateTime.parse(raw).atZoneSameInstant(ZoneId.systemDefault());
+            return z.format(DateTimeFormatter.ofPattern(
+                    time ? "MMM d · h:mm a" : "EEE, MMM d", Locale.getDefault()));
+        } catch (java.time.DateTimeException e) {
+            return raw;
+        }
+    }
+    private boolean alive(int e) {
+        return e == epoch && !activity.isFinishing() && !activity.isDestroyed();
+    }
+    private Result<JSONObject> result(Consumer<JSONObject> ok, Consumer<ApiError> fail) {
+        int e = epoch;
+        return new Result<>() {
+            public void success(JSONObject value) {
+                main.post(() -> {
+                    if (alive(e))
+                        ok.accept(value);
+                });
+            }
+            public void failure(ApiError ex) {
+                main.post(() -> {
+                    if (alive(e))
+                        fail.accept(ex);
+                });
+            }
+        };
+    }
+    private String message(ApiError ex) {
+        return ex.getMessage() == null ? "The request could not be completed." : ex.getMessage();
+    }
+    private void authenticate(Consumer<Result<JSONObject>> method) {
+        busy = true;
+        error = "";
+        route = Route.SIGN;
+        draw();
+        method.accept(result(
+                p
+                -> {
+                    busy = false;
+                    if (p == null) {
+                        route = Route.SIGN;
+                        draw();
+                        return;
+                    }
+                    JSONObject member = p.optJSONObject("member");
+                    if (member == null || !member.optBoolean("active")) {
+                        invitation = p.optJSONObject("invitation");
+                        if (invitation != null && !s(invitation, "id").isEmpty()) {
+                            route = Route.SIGN;
+                            draw();
+                            return;
+                        }
+                        host.signOut();
+                        error = "This account needs an active SalesDrone workspace membership.";
+                        draw();
+                        return;
+                    }
+                    profile = p;
+                    invitation = null;
+                    route = Route.ROOT;
+                    if (!shared.isEmpty())
+                        tab = 2;
+                    host.action("OPEN_" + TABS[tab].toUpperCase(Locale.ROOT));
+                    restorePending();
+                    enter();
+                },
+                ex -> {
+                    busy = false;
+                    error = message(ex);
+                    draw();
+                }));
+    }
+    private void signOut() {
+        epoch++;
+        writes.edit().remove(scope()).apply();
+        host.signOut();
+        profile = lead = fields = invitation = null;
+        editLead = editTask = null;
+        taskTitle = taskNote = editName = editCompany = editPhone = "";
+        draft = null;
+        shared = query = find = leadId = error = "";
+        Arrays.fill(offsets, 0);
+        tab = 0;
+        busy = detailLoading = fieldsLoading = false;
+        taskCompleted = false;
+        for (Page p : new Page[] {leads, tasks, timeline, choices}) p.reset();
+        route = Route.SIGN;
+        draw();
+    }
+    private void enter() {
+        draw();
+        if (route == Route.ROOT) {
+            if ((tab == 0 || tab == 3) && !tasks.loaded)
+                loadTasks(false);
+            if ((tab == 0 || tab == 1) && !leads.loaded && cap("leads:read"))
+                loadLeads(false, false);
+        }
+    }
+    private void selectTab(int index) {
+        if (busy) {
+            toast("Finishing the current request.");
+            return;
+        }
+        if (index == tab && route == Route.ROOT) {
+            shell.scroll.scrollTo(0, 0);
+            offsets[tab] = 0;
+            return;
+        }
+        rememberOffset();
+        tab = index;
+        route = Route.ROOT;
+        error = "";
+        host.action("OPEN_" + TABS[tab].toUpperCase(Locale.ROOT));
+        enter();
+    }
+    public boolean back() {
+        if (busy && route != Route.SIGN) {
+            toast("Finishing the current request.");
+            return true;
+        }
+        switch (route) {
+            case PICK:
+                route = Route.FORM;
+                draw();
+                return true;
+            case FORM:
+                if (draft != null && (!draft.notes.trim().isEmpty() || !draft.outcome.isEmpty())
+                        && !draft.locked) {
+                    new AlertDialog.Builder(activity)
+                            .setTitle("Leave this draft?")
+                            .setMessage("Your unsaved edits will be discarded.")
+                            .setNegativeButton("Keep editing", null)
+                            .setPositiveButton("Discard", (d, b) -> leaveForm())
+                            .show();
+                } else
+                    leaveForm();
+                return true;
+            case LEAD_EDIT:
+            case TASK_EDIT:
+                route = editorHome;
+                enter();
+                return true;
+            case DETAIL:
+                route = Route.ROOT;
+                enter();
+                return true;
+            case WORKSPACE:
+                route = workspaceReturn;
+                enter();
+                return true;
+            case ROOT:
+                if (tab != 0) {
+                    selectTab(0);
+                    return true;
+                }
+                return false;
+            default:
+                return false;
+        }
+    }
+    private void leaveForm() {
+        draft = null;
+        route = formReturn;
+        enter();
+    }
+    public void receiveSharedText(String value) {
+        if (value == null || value.trim().isEmpty() || value.length() > 4000)
+            return;
+        if (!shared.isEmpty() || draft != null) {
+            if (!started || profile == null || busy) {
+                toast("Finish the current review before sharing another message.");
+                return;
+            }
+            new AlertDialog.Builder(activity)
+                    .setTitle("Replace the current shared message?")
+                    .setNegativeButton("Keep current", null)
+                    .setPositiveButton("Replace", (d, b) -> acceptShare(value))
+                    .show();
+        } else
+            acceptShare(value);
+    }
+    private void acceptShare(String value) {
+        shared = value;
+        if (profile != null) {
+            draft = null;
+            selectTab(2);
+            draw();
+        }
+    }
+    public void resumeCall(String id) {
+        reviewCall(id, -1, "", System.currentTimeMillis());
+    }
+    public void reviewCall(String id, int seconds, String direction, long occurred) {
+        if (profile == null || !cap("activities:write") || id == null || id.isEmpty())
+            return;
+        boolean historical = Instant.ofEpochMilli(occurred)
+                                     .atZone(ZoneId.systemDefault())
+                                     .toLocalDate()
+                                     .isBefore(LocalDate.now());
+        Draft next = new Draft(historical ? "note" : "call");
+        if (seconds >= 0) {
+            next.duration = Math.min(86400, seconds);
+            next.notes = join(
+                    direction, date(Instant.ofEpochMilli(occurred).toString(), true), seconds + " sec");
+        }
+        launchDraft(next, id, Route.DETAIL);
+    }
+
+    private void draw() {
+        boolean systemDark =
+                (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        w.theme(settings.getBoolean("dark", systemDark));
+        String previous = switch (route) {
+            case DETAIL, LEAD_EDIT, TASK_EDIT -> TABS[tab];
+            case FORM -> formReturn == Route.DETAIL ? "Lead" : "Review";
+            case PICK -> "Review";
+            case WORKSPACE -> workspaceReturn == Route.DETAIL ? "Lead" : TABS[tab];
+            default -> null;
+        };
+        String initials = null;
+        if (profile != null && (route == Route.ROOT || route == Route.DETAIL)) {
+            String name = s(profile.optJSONObject("identity"), "name").trim();
+            initials =
+                    name.isEmpty() ? "Me" : String.valueOf(name.charAt(0)).toUpperCase(Locale.getDefault());
+        }
+        shell.begin(previous, initials, this::back, () -> {
+            rememberOffset();
+            workspaceReturn = route;
+            route = Route.WORKSPACE;
+            host.action("OPEN_WORKSPACE");
+            draw();
+        });
+        host.appearance(w.dark);
+        switch (route) {
+            case SIGN -> signScreen();
+            case ROOT -> {
+                switch (tab) {
+                    case 0 -> today();
+                    case 1 -> leadList(false);
+                    case 2 -> review();
+                    default -> taskList();
+                }
+            }
+            case WORKSPACE -> workspace();
+            case DETAIL -> detail();
+            case FORM -> form();
+            case PICK -> leadList(true);
+            case LEAD_EDIT -> leadEdit();
+            case TASK_EDIT -> taskEdit();
+        }
+        if (route == Route.ROOT || route == Route.DETAIL || route == Route.WORKSPACE)
+            shell.nav(tab, this::selectTab);
+        if (route == Route.ROOT) {
+            ScrollView target = shell.scroll;
+            int offset = offsets[tab];
+            target.post(() -> target.scrollTo(0, offset));
+        }
+    }
+    private void redrawRoot() {
+        if (route == Route.ROOT) {
+            rememberOffset();
+            draw();
+        }
+    }
+    private void add(View v, int top) {
+        w.add(shell.body, v, top);
+    }
+    private void title(String text) {
+        add(w.heading(text), 0);
+    }
+    private void eyebrow(String text) {
+        TextView e = w.text(text.toUpperCase(Locale.getDefault()), 12, w.muted, true);
+        e.setLetterSpacing(.08f);
+        add(e, 0);
+    }
+    private void hint(String value) {
+        if (!value.isEmpty())
+            add(w.text(value, 15, w.muted, false), 8);
+    }
+    private void section(String value) {
+        TextView h = w.text(value, 21, w.ink, true);
+        h.setAccessibilityHeading(true);
+        add(h, 20);
+    }
+    private void action(String name, boolean primary, Runnable r) {
+        add(w.button(name, primary, r), 10);
+    }
+    private void toast(String text) {
+        Toast.makeText(activity, text, Toast.LENGTH_SHORT).show();
+    }
+    private void row(String label, String sub, Runnable click) {
+        LinearLayout box = w.column();
+        w.pad(box, 4, 10, 4, 10);
+        box.setMinimumHeight(w.dp(54));
+        box.setGravity(Gravity.CENTER_VERTICAL);
+        if (click != null)
+            w.clickable(box, w.paper, 8, false, click);
+        box.addView(w.text(label, 16, w.ink, true));
+        if (!sub.isEmpty())
+            box.addView(w.text(sub, 13, w.muted, false));
+        add(box, 0);
+        View line = new View(activity);
+        line.setBackgroundColor(w.line);
+        shell.body.addView(line, Widgets.MATCH, w.dp(1));
+    }
+    private void signScreen() {
+        eyebrow("Sales workspace");
+        title("SalesDrone");
+        hint("Sign in to see the leads and tasks assigned to your workspace.");
+        if (busy) {
+            hint("Connecting…");
+            return;
+        }
+        hint(error);
+        if (invitation != null) {
+            section("Workspace invitation");
+            hint("Accept to join the workspace as " + s(invitation, "role") + ".");
+            action("Accept workspace invitation", true,
+                    () -> authenticate(cb -> host.acceptInvitation(s(invitation, "id"), cb)));
+            action("Sign out", false, this::signOut);
+            return;
+        }
+        if (host.configured())
+            action("Continue with Google", true, () -> {
+                host.action("SIGN_IN");
+                authenticate(host::signIn);
+            });
+        else
+            hint("Workspace sign-in is unavailable in this build.");
+        action("Open demo workspace", !host.configured(), () -> authenticate(host::startDemo));
+        hint("The demo uses fictional records stored on this device.");
+        diagnosticsControl();
+    }
+    private void workspace() {
+        title("Workspace");
+        JSONObject identity = profile.optJSONObject("identity");
+        section(host.isDemo() ? "Demo workspace" : s(identity, "name"));
+        hint(join(s(identity, "email"), s(profile.optJSONObject("member"), "role")));
+        Switch dark = new Switch(activity);
+        dark.setText("Dark appearance");
+        dark.setTextColor(w.ink);
+        dark.setChecked(w.dark);
+        dark.setMinHeight(w.dp(48));
+        dark.setOnCheckedChangeListener((v, on) -> {
+            settings.edit().putBoolean("dark", on).apply();
+            draw();
+        });
+        add(dark, 12);
+        diagnosticsControl();
+        action(host.isDemo() ? "Leave demo" : "Sign out", false, this::signOut);
+    }
+    private void diagnosticsControl() {
+        Switch metrics = new Switch(activity);
+        metrics.setText("Usage diagnostics");
+        metrics.setTextColor(w.ink);
+        metrics.setMinHeight(w.dp(48));
+        metrics.setEnabled(host.diagnosticsAvailable());
+        metrics.setChecked(host.diagnosticsAvailable() && host.diagnosticsEnabled());
+        metrics.setOnCheckedChangeListener((v, on) -> host.diagnostics(on));
+        add(metrics, 4);
+        hint(host.diagnosticsAvailable() ? "Diagnostics include actions, request timings, crash reports "
+                                           + "and session replay. Signed-in sessions use your account "
+                                           + "email; other sessions use an app-scoped identifier."
+                                         : "Diagnostics are unavailable in this build.");
+    }
+    private void fetch(
+            Page page, boolean more, BiConsumer<String, Result<JSONObject>> request, Runnable update) {
+        if (page.loading || (more && page.next.isEmpty()))
+            return;
+        if (!more)
+            page.reset();
+        int stamp = page.stamp;
+        page.loading = true;
+        page.error = "";
+        update.run();
+        request.accept(more ? page.next : null,
+                result(
+                        response
+                        -> {
+                            if (stamp != page.stamp)
+                                return;
+                            page.loading = false;
+                            page.loaded = true;
+                            JSONArray a = response.optJSONArray("items");
+                            if (a != null)
+                                for (int i = 0; i < a.length(); i++) {
+                                    JSONObject x = a.optJSONObject(i);
+                                    if (x != null)
+                                        page.items.add(x);
+                                }
+                            page.next = s(response, "nextCursor");
+                            update.run();
+                        },
+                        ex -> {
+                            if (stamp != page.stamp)
+                                return;
+                            page.loading = false;
+                            page.loaded = true;
+                            page.error = message(ex);
+                            update.run();
+                        }));
+    }
+    private void loadTasks(boolean more) {
+        fetch(tasks, more, (c, r) -> api().tasks(c, r), () -> {
+            if (tab == 0 || tab == 3)
+                redrawRoot();
+        });
+    }
+    private void loadLeads(boolean picker, boolean more) {
+        Page page = picker ? choices : leads;
+        fetch(page, more,
+                (c, r) -> api().leads(picker ? "name" : searchField, picker ? find : query, c, r), () -> {
+                    if (picker && route == Route.PICK)
+                        draw();
+                    if (!picker && (tab == 0 || tab == 1))
+                        redrawRoot();
+                });
+    }
+    private void footer(Page page, String empty, Runnable more, Runnable retry) {
+        if (page.loading || !page.loaded)
+            hint("Loading…");
+        else if (!page.error.isEmpty()) {
+            hint(page.error);
+            action("Retry", false, retry);
+        } else if (page.items.isEmpty())
+            hint(empty);
+        if (!page.loading && !page.next.isEmpty() && page.error.isEmpty())
+            action("Load more", false, more);
+    }
+    private void today() {
+        eyebrow(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
+        title("Today");
+        ArrayList<JSONObject> open = new ArrayList<>();
+        for (JSONObject t : tasks.items)
+            if ("Pending".equals(s(t, "state")))
+                open.add(t);
+        open.sort(Comparator.comparing(t -> s(t, "dueAt")));
+        JSONObject next = null;
+        for (JSONObject t : open)
+            if ("outreach".equals(s(t, "kind")) && !s(t, "leadId").isEmpty()) {
+                next = t;
+                break;
+            }
+        if (next != null) {
+            final JSONObject callback = next;
+            FrameLayout tile = new FrameLayout(activity);
+            w.clickable(tile, Widgets.color("#c7dcfa"), 20, false, () -> openLead(s(callback, "leadId")));
+            tile.setClipToOutline(true);
+            ImageView phone = new ImageView(activity);
+            phone.setImageResource(R.drawable.ui_callback);
+            phone.setScaleType(ImageView.ScaleType.FIT_END);
+            int artWidth = Math.min(300,
+                    Math.round((activity.getResources().getConfiguration().screenWidthDp - 40) * .72f));
+            FrameLayout.LayoutParams photo =
+                    new FrameLayout.LayoutParams(w.dp(artWidth), w.dp(90), Gravity.RIGHT | Gravity.TOP);
+            tile.addView(phone, photo);
+            LinearLayout copy = w.column();
+            w.pad(copy, 16, 16, 12, 14);
+            copy.addView(w.text("NEXT CALLBACK", 11, Widgets.color("#264668"), true));
+            String when = s(callback, "dueAt");
+            try {
+                ZonedDateTime z = OffsetDateTime.parse(when).atZoneSameInstant(ZoneId.systemDefault());
+                when = z.format(DateTimeFormatter.ofPattern(
+                        z.toLocalDate().equals(LocalDate.now()) ? "h:mm a" : "MMM d · h:mm a",
+                        Locale.getDefault()));
+            } catch (Exception ignored) {
+            }
+            TextView whenText = w.text(when, 25, Widgets.color("#163b67"), true);
+            w.pad(whenText, 0, 4, 0, 10);
+            copy.addView(whenText);
+            JSONObject person = callback.optJSONObject("lead");
+            copy.addView(w.text(person == null ? s(callback, "title") : s(person, "name"), 17,
+                    Widgets.color("#163b67"), true));
+            if (person != null && !s(person, "company").isEmpty())
+                copy.addView(w.text(s(person, "company"), 13, Widgets.color("#264668"), false));
+            tile.addView(copy);
+            add(tile, 12);
+        }
+        LinearLayout reviewCard = w.row();
+        w.clickable(reviewCard, Widgets.color("#193f70"), 16, false, () -> selectTab(2));
+        w.pad(reviewCard, 14, 12, 14, 12);
+        reviewCard.addView(w.icon(R.drawable.ui_review, Color.WHITE), w.dp(24), w.dp(24));
+        LinearLayout summary = w.column();
+        w.pad(summary, 12, 0, 6, 0);
+        summary.addView(w.text("Review activity", 16, Color.WHITE, true));
+        summary.addView(
+                w.text(shared.isEmpty() ? "Calls and shared messages" : "1 message waiting for review", 13,
+                        Widgets.color("#d7e6fb"), false));
+        reviewCard.addView(summary, w.grow());
+        reviewCard.addView(w.icon(R.drawable.ui_arrow, Color.WHITE), w.dp(20), w.dp(20));
+        add(reviewCard, 12);
+        section("Agenda");
+        if (open.isEmpty() && tasks.loaded && tasks.error.isEmpty())
+            hint("No pending tasks on this page.");
+        int n = 0;
+        for (JSONObject t : open) {
+            if (n++ == 4)
+                break;
+            row(s(t, "title"), date(s(t, "dueAt"), true), () -> taskActions(t));
+        }
+        if (!tasks.error.isEmpty()) {
+            hint(tasks.error);
+            action("Retry agenda", false, () -> loadTasks(false));
+        }
+        if (tasks.loading)
+            hint("Loading tasks…");
+        else
+            action("View tasks", false, () -> selectTab(3));
+        if (cap("leads:read")) {
+            section("Leads");
+            if (!query.isEmpty())
+                hint("Current search: " + query);
+            for (int i = 0; i < Math.min(3, leads.items.size()); i++) leadRow(leads.items.get(i), false);
+            if (leads.items.isEmpty() && !leads.loading)
+                hint(leads.error.isEmpty() ? "No leads on this page." : leads.error);
+            action("View leads", false, () -> selectTab(1));
+        }
+    }
+    private void leadRow(JSONObject l, boolean picker) {
+        row(s(l, "name").isEmpty() ? "Unnamed lead" : s(l, "name"), join(s(l, "company"), s(l, "stage")),
+                () -> {
+                    if (picker) {
+                        Draft d = draft;
+                        if (d != null) {
+                            route = Route.FORM;
+                            assignLead(d, s(l, "id"));
+                        }
+                    } else
+                        openLead(s(l, "id"));
+                });
+    }
+    private void leadList(boolean picker) {
+        title(picker ? "Choose lead" : "Leads");
+        if (!cap("leads:read")) {
+            hint("Your role cannot read leads.");
+            return;
+        }
+        if (!picker && cap("leads:create"))
+            action("Add lead", false, () -> openLeadEdit(null));
+        LinearLayout search = w.row();
+        EditText field = w.input(picker ? find : query, false);
+        field.setHint(picker ? "Search by name" : "Search by " + searchField);
+        field.setContentDescription(field.getHint());
+        field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+        search.addView(field, w.grow());
+        Runnable submit = () -> {
+            String term = field.getText().toString().trim();
+            if (picker)
+                find = term;
+            else
+                query = term;
+            ((InputMethodManager) activity.getSystemService(Activity.INPUT_METHOD_SERVICE))
+                    .hideSoftInputFromWindow(field.getWindowToken(), 0);
+            if (!picker)
+                offsets[1] = 0;
+            loadLeads(picker, false);
+        };
+        field.setOnEditorActionListener((v, id, e) -> {
+            if (id == EditorInfo.IME_ACTION_SEARCH) {
+                submit.run();
+                return true;
+            }
+            return false;
+        });
+        Button go = w.button("Search", false, submit);
+        search.addView(go);
+        add(search, 12);
+        if (!picker)
+            action("Search field: " + searchField, false,
+                    ()
+                            -> new AlertDialog.Builder(activity)
+                                    .setTitle("Search leads by")
+                                    .setItems(new String[] {"Name", "Company", "Phone"},
+                                            (d, k) -> {
+                                                searchField = new String[] {"name", "company", "phone"}[k];
+                                                query = "";
+                                                loadLeads(false, false);
+                                            })
+                                    .show());
+        Page page = picker ? choices : leads;
+        for (JSONObject item : page.items) leadRow(item, picker);
+        footer(page, "No matching leads.", () -> loadLeads(picker, true), () -> loadLeads(picker, false));
+    }
+    private void openLead(String id) {
+        if (id.isEmpty())
+            return;
+        rememberOffset();
+        host.action("OPEN_LEAD");
+        route = Route.DETAIL;
+        leadId = id;
+        lead = null;
+        error = "";
+        timeline.reset();
+        loadDetail();
+    }
+    private void loadDetail() {
+        int serial = ++detailStamp;
+        String id = leadId;
+        detailLoading = true;
+        error = "";
+        draw();
+        api().lead(id,
+                result(
+                        x
+                        -> {
+                            if (serial != detailStamp)
+                                return;
+                            lead = x;
+                            detailLoading = false;
+                            if (route == Route.DETAIL) {
+                                draw();
+                                loadTimeline(false);
+                            }
+                        },
+                        ex -> {
+                            if (serial == detailStamp) {
+                                lead = null;
+                                detailLoading = false;
+                                error = message(ex);
+                                if (route == Route.DETAIL)
+                                    draw();
+                            }
+                        }));
+    }
+    private void loadTimeline(boolean more) {
+        String id = leadId;
+        fetch(timeline, more, (c, r) -> api().activities(id, c, r), () -> {
+            if (route == Route.DETAIL && id.equals(leadId))
+                draw();
+        });
+    }
+    private static boolean callable(JSONObject l) {
+        return l != null && !l.optBoolean("doNotContact") && !l.optBoolean("needsReview")
+                && !l.optBoolean("archived");
+    }
+    private void detail() {
+        if (lead == null) {
+            title("Lead");
+            hint(detailLoading ? "Loading lead…" : error);
+            if (!detailLoading)
+                action("Retry", false, this::loadDetail);
+            return;
+        }
+        title(s(lead, "name").isEmpty() ? "Unnamed lead" : s(lead, "name"));
+        hint(join(s(lead, "jobTitle"), s(lead, "company")));
+        hint(join(s(lead, "stage"), s(lead, "source")));
+        if (!callable(lead))
+            hint(lead.optBoolean("doNotContact")          ? "Do not contact"
+                            : lead.optBoolean("archived") ? "Archived lead"
+                                                          : "Contact details need review");
+        if (cap("activities:write") && !lead.optBoolean("archived")) {
+            if (callable(lead)) {
+                action("Log call", true, () -> {
+                    host.action("LOG_CALL");
+                    launchDraft(new Draft("call"), leadId, Route.DETAIL);
+                });
+                String phone = s(lead, "phone");
+                if (!phone.isEmpty()) {
+                    action("Call lead", false, () -> {
+                        host.action("DIAL");
+                        host.dial(phone, leadId);
+                    });
+                    if (host.enterpriseCalls())
+                        action("Import call details", false, () -> host.importCall(leadId, phone));
+                }
+            }
+            action("Add comment", false, () -> launchDraft(new Draft("note"), leadId, Route.DETAIL));
+        }
+        if (cap("leads:edit") && !lead.optBoolean("archived"))
+            action("Edit lead", false, () -> openLeadEdit(lead));
+        if (cap("tasks:write") && !lead.optBoolean("archived"))
+            action("Schedule task", false, () -> openTaskEdit(leadId));
+        section("Activity timeline");
+        for (JSONObject a : timeline.items) {
+            String type = s(a, "type"),
+                   label = "call".equals(type) ? join("Call", s(a, "outcome"))
+                    : "note".equals(type)      ? "Comment added"
+                                                 : "Lead updated";
+            row(label, join(s(a, "notes"), date(s(a, "createdAt"), true)), null);
+        }
+        footer(timeline, "No activity yet.", () -> loadTimeline(true), () -> loadTimeline(false));
+    }
+    private void review() {
+        title("Review activity");
+        if (!pending().isEmpty()) {
+            section("Unconfirmed save");
+            hint("Check the result of your last activity request before submitting another.");
+            hint(error);
+            if (busy)
+                hint("Saving…");
+            else
+                action("Review pending save", true, this::restorePending);
+            return;
+        }
+        if (!cap("activities:write") || !cap("leads:read")) {
+            hint("Your workspace role has read-only access to activity.");
+            return;
+        }
+        if (!shared.isEmpty()) {
+            section("Shared message");
+            hint(shared);
+            action("Review message", true, () -> {
+                host.action("REVIEW_MESSAGE");
+                Draft d = new Draft("note");
+                d.notes = shared;
+                d.sourceShared = true;
+                d.sourceText = shared;
+                launchDraft(d, "", Route.ROOT);
+            });
+            action("Dismiss shared message", false, () -> {
+                shared = "";
+                draw();
+            });
+        } else
+            hint("Share selected text to SalesDrone from a messaging app, or paste it into a new comment.");
+        action("New comment", false, () -> launchDraft(new Draft("note"), "", Route.ROOT));
+        action("Log call", false, () -> {
+            host.action("LOG_CALL");
+            launchDraft(new Draft("call"), "", Route.ROOT);
+        });
+    }
+    private void launchDraft(Draft fresh, String id, Route origin) {
+        if (!pending().isEmpty()) {
+            formReturn = origin;
+            restorePending();
+            return;
+        }
+        formReturn = origin;
+        draft = fresh;
+        route = Route.FORM;
+        error = "";
+        if (!id.isEmpty())
+            assignLead(fresh, id);
+        else
+            draw();
+        if ("call".equals(fresh.kind))
+            fetchFields();
+    }
+    private void fetchFields() {
+        if (fields != null || fieldsLoading)
+            return;
+        fieldsLoading = true;
+        api().fieldOptions(result(
+                x
+                -> {
+                    fields = x;
+                    fieldsLoading = false;
+                    if (route == Route.FORM || route == Route.LEAD_EDIT)
+                        draw();
+                },
+                ex -> {
+                    fieldsLoading = false;
+                    if (draft != null)
+                        draft.message = message(ex);
+                    if (route == Route.FORM || route == Route.LEAD_EDIT)
+                        draw();
+                }));
+    }
+    private void assignLead(Draft d, String id) {
+        d.leadId = "";
+        d.version = 0;
+        d.message = "Loading lead…";
+        draw();
+        api().lead(id,
+                result(
+                        l
+                        -> {
+                            if (draft != d || route != Route.FORM)
+                                return;
+                            if (l.optBoolean("archived") || "call".equals(d.kind) && !callable(l)) {
+                                d.message = "This lead is unavailable for this activity.";
+                                draw();
+                                return;
+                            }
+                            d.leadId = id;
+                            d.leadName = s(l, "name");
+                            d.version = l.optInt("version");
+                            d.message =
+                                    d.stale ? "Lead refreshed. Review your edits, then save again." : "";
+                            if (formReturn == Route.DETAIL) {
+                                leadId = id;
+                                lead = l;
+                            }
+                            draw();
+                        },
+                        ex -> {
+                            if (draft == d && route == Route.FORM) {
+                                d.message = message(ex);
+                                draw();
+                            }
+                        }));
+    }
+    private static void watch(EditText e, Consumer<String> changed) {
+        e.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int st, int count, int after) {}
+            public void onTextChanged(CharSequence s, int st, int before, int count) {
+                changed.accept(s.toString());
+            }
+            public void afterTextChanged(Editable e) {}
+        });
+    }
+    private EditText input(String label, String value, boolean multi, int limit, Consumer<String> update) {
+        add(w.text(label, 14, w.ink, true), 13);
+        EditText e = w.input(value, multi);
+        e.setContentDescription(label);
+        e.setFilters(new InputFilter[] {new InputFilter.LengthFilter(limit)});
+        watch(e, update);
+        add(e, 4);
+        return e;
+    }
+    private void form() {
+        Draft d = draft;
+        if (d == null)
+            return;
+        boolean call = "call".equals(d.kind);
+        title(call ? "Log call" : d.sourceShared ? "Review message" : "Add comment");
+        if (!d.message.isEmpty())
+            hint(d.message);
+        if (d.locked) {
+            hint("This exact activity was already submitted. Retry to confirm the result.");
+            hint(d.notes);
+            action(busy ? "Saving…" : "Retry original save", true, () -> {
+                if (!busy)
+                    sendActivity(d);
+            });
+            return;
+        }
+        if (!d.leadId.isEmpty())
+            row("Lead", d.leadName, null);
+        action("Choose lead", false, () -> {
+            route = Route.PICK;
+            find = "";
+            choices.reset();
+            draw();
+            loadLeads(true, false);
+        });
+        if (call) {
+            JSONObject values = fields == null ? null : fields.optJSONObject("values");
+            JSONArray a = values == null ? null : values.optJSONArray("outcome");
+            if (a == null || a.length() == 0) {
+                hint(fieldsLoading ? "Loading call outcomes…" : "Call outcomes unavailable.");
+                if (!fieldsLoading)
+                    action("Reload outcomes", false, () -> {
+                        fields = null;
+                        fetchFields();
+                    });
+            } else
+                action(d.outcome.isEmpty() ? "Choose outcome" : d.outcome, false, () -> {
+                    String[] options = new String[a.length()];
+                    for (int i = 0; i < a.length(); i++) options[i] = a.optString(i);
+                    new AlertDialog.Builder(activity)
+                            .setTitle("Call outcome")
+                            .setItems(options,
+                                    (x, i) -> {
+                                        d.outcome = options[i];
+                                        draw();
+                                    })
+                            .show();
+                });
+            if (d.duration >= 0)
+                hint("Call duration: " + d.duration + " seconds");
+        }
+        input(call ? "Call notes" : "Comment", d.notes, true, 4000, value -> d.notes = value);
+        action(call ? "Save call" : "Save comment", true, () -> {
+            if (d.leadId.isEmpty() || d.version <= 0) {
+                toast("Choose a lead first.");
+                return;
+            }
+            if (call && d.outcome.isEmpty()) {
+                toast("Choose a call outcome.");
+                return;
+            }
+            if (!call && d.notes.trim().isEmpty()) {
+                toast("Enter a comment.");
+                return;
+            }
+            d.sent = obj("type", d.kind, "notes", d.notes.trim(), "expectedVersion", d.version);
+            try {
+                if (call) {
+                    d.sent.put("outcome", d.outcome);
+                    if (d.duration >= 0)
+                        d.sent.put("durationSeconds", d.duration);
+                }
+            } catch (JSONException e) {
+                throw new IllegalStateException(e);
+            }
+            d.key = UUID.randomUUID().toString();
+            d.locked = true;
+            if (!writes.edit()
+                            .putString(scope(),
+                                    obj("lead", d.leadId, "name", d.leadName, "key", d.key, "body", d.sent,
+                                            "issued", System.currentTimeMillis())
+                                            .toString())
+                            .commit()) {
+                d.locked = false;
+                toast("Device storage could not save your pending request.");
+                return;
+            }
+            host.action(call ? "SAVE_CALL" : "SAVE_COMMENT");
+            sendActivity(d);
+        });
+    }
+    private String pending() {
+        return profile == null ? "" : writes.getString(scope(), "");
+    }
+    private void restorePending() {
+        String value = pending();
+        if (value.isEmpty())
+            return;
+        try {
+            JSONObject x = new JSONObject(value);
+            JSONObject body = x.getJSONObject("body");
+            if (x.has("op")) {
+                if (System.currentTimeMillis() - x.getLong("issued") >= 7L * 24 * 60 * 60 * 1000) {
+                    writes.edit().remove(scope()).apply();
+                    toast("Check the workspace for the original change before submitting again.");
+                    route = Route.ROOT;
+                    enter();
+                    return;
+                }
+                tab = 2;
+                route = Route.ROOT;
+                draw();
+                new AlertDialog.Builder(activity)
+                        .setTitle("Confirm pending update")
+                        .setMessage("Retry the original request to confirm whether the change was saved.")
+                        .setNegativeButton("Later", null)
+                        .setPositiveButton("Retry", (dlg, b) -> sendRecord(x))
+                        .show();
+                return;
+            }
+            Draft d = new Draft(body.getString("type"));
+            d.leadId = x.getString("lead");
+            d.leadName = x.optString("name");
+            d.key = x.getString("key");
+            d.sent = body;
+            d.notes = s(body, "notes");
+            d.version = body.optInt("expectedVersion");
+            d.outcome = s(body, "outcome");
+            d.duration = body.optInt("durationSeconds", -1);
+            d.locked = true;
+            if (System.currentTimeMillis() - x.getLong("issued") >= 7L * 24 * 60 * 60 * 1000) {
+                writes.edit().remove(scope()).apply();
+                toast("Review the lead timeline before entering this activity again.");
+                openLead(d.leadId);
+                return;
+            }
+            draft = d;
+            route = Route.FORM;
+            formReturn = Route.ROOT;
+            draw();
+        } catch (JSONException e) {
+            writes.edit().remove(scope()).apply();
+            toast("The pending save could not be reopened. Check the lead timeline.");
+        }
+    }
+    private void sendActivity(Draft d) {
+        if (busy)
+            return;
+        busy = true;
+        draw();
+        api().addActivity(d.leadId, d.sent, d.key,
+                result(
+                        x
+                        -> {
+                            busy = false;
+                            writes.edit().remove(scope()).apply();
+                            if (d.sourceShared && shared.equals(d.sourceText))
+                                shared = "";
+                            draft = null;
+                            leads.reset();
+                            tasks.reset();
+                            toast("Saved to lead timeline");
+                            openLead(d.leadId);
+                        },
+                        ex -> {
+                            busy = false;
+                            d.message = message(ex);
+                            if (ex.status >= 400 && ex.status < 500 && ex.status != 408
+                                    && ex.status != 429) {
+                                writes.edit().remove(scope()).apply();
+                                d.locked = false;
+                                d.key = "";
+                                if (ex.status == 401 || ex.status == 403 || ex.status == 404) {
+                                    draft = null;
+                                    shared = "";
+                                    lead = null;
+                                    leads.reset();
+                                    tasks.reset();
+                                    tab = 2;
+                                    route = Route.ROOT;
+                                    toast(message(ex));
+                                    enter();
+                                    return;
+                                }
+                                if ("STALE_VERSION".equals(ex.code)) {
+                                    d.stale = true;
+                                    assignLead(d, d.leadId);
+                                    return;
+                                }
+                            }
+                            draw();
+                        }));
+    }
+    private void taskList() {
+        title("Tasks");
+        if (cap("tasks:write"))
+            action("New reminder", false, () -> openTaskEdit(""));
+        LinearLayout filters = w.row();
+        for (boolean completed : new boolean[] {false, true}) {
+            Button b = w.button(completed ? "Completed" : "Open", completed == taskCompleted, () -> {
+                taskCompleted = completed;
+                offsets[3] = 0;
+                draw();
+            });
+            filters.addView(b, w.grow());
+        }
+        add(filters, 12);
+        int count = 0;
+        for (JSONObject t : tasks.items) {
+            if (!(taskCompleted ? "Completed" : "Pending").equals(s(t, "state")))
+                continue;
+            count++;
+            JSONObject person = t.optJSONObject("lead");
+            row(s(t, "title"),
+                    join(date(s(t, "dueAt"), true),
+                            person == null ? "Private reminder" : s(person, "name")),
+                    () -> taskActions(t));
+        }
+        if (count == 0 && tasks.loaded && !tasks.items.isEmpty())
+            hint(taskCompleted ? "No completed tasks on this page." : "No open tasks on this page.");
+        footer(tasks, "No tasks to show.", () -> loadTasks(true), () -> loadTasks(false));
+    }
+    private void taskActions(JSONObject t) {
+        boolean own = t.optBoolean("canEditOwn"),
+                manage = own ? cap("tasks:write") : t.optBoolean("canManage") && cap("leads:edit");
+        boolean completed = "Completed".equals(s(t, "state"));
+        AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
+                                             .setTitle(s(t, "title"))
+                                             .setMessage(join(date(s(t, "dueAt"), true), s(t, "state")))
+                                             .setNegativeButton("Close", null);
+        if (manage)
+            dialog.setPositiveButton(completed ? "Reopen task" : "Complete task", (d, b) -> {
+                host.action("OPEN_EDIT_TASK");
+                editTask = t;
+                editLink = s(t, "leadId");
+                taskNote = "";
+                editDue = LocalDateTime.now().plusDays(1).withSecond(0).withNano(0);
+                editorHome = route;
+                route = Route.TASK_EDIT;
+                error = "";
+                draw();
+            });
+        if (!s(t, "leadId").isEmpty() && cap("leads:read"))
+            dialog.setNeutralButton("Open lead", (d, b) -> openLead(s(t, "leadId")));
+        dialog.show();
+    }
+
+    private Route editorHome = Route.ROOT;
+    private JSONObject editLead, editTask;
+    private String editName = "", editCompany = "", editPhone = "", editLink = "", taskTitle = "",
+                   taskNote = "";
+    private LocalDateTime editDue;
+    private void openLeadEdit(JSONObject l) {
+        host.action(l == null ? "OPEN_CREATE_LEAD" : "OPEN_EDIT_LEAD");
+        rememberOffset();
+        editorHome = route;
+        editLead = l;
+        editName = s(l, "name");
+        editCompany = s(l, "company");
+        editPhone = s(l, "phone");
+        route = Route.LEAD_EDIT;
+        error = "";
+        draw();
+    }
+    private void leadEdit() {
+        title(editLead == null ? "Add lead" : "Edit lead");
+        hint(error);
+        input("Name", editName, false, 200, v -> editName = v);
+        input("Company", editCompany, false, 200, v -> editCompany = v);
+        EditText phone = input("Phone", editPhone, false, 40, v -> editPhone = v);
+        phone.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        action("Save lead", true, () -> {
+            if (editName.trim().isEmpty()) {
+                toast("Enter a lead name.");
+                return;
+            }
+            JSONObject body =
+                    obj("name", editName.trim(), "company", editCompany.trim(), "phone", editPhone.trim());
+            if (editLead != null)
+                put(body, "expectedVersion", editLead.optInt("version"));
+            submitRecord(editLead == null ? "createLead" : "updateLead", s(editLead, "id"), "", body);
+        });
+    }
+    private void openTaskEdit(String link) {
+        host.action("OPEN_CREATE_TASK");
+        rememberOffset();
+        editorHome = route;
+        route = Route.TASK_EDIT;
+        editTask = null;
+        taskTitle = "";
+        taskNote = "";
+        editLink = link;
+        editDue = LocalDateTime.now().plusDays(1).withSecond(0).withNano(0);
+        error = "";
+        draw();
+    }
+    private void chooseTime() {
+        new DatePickerDialog(activity,
+                (v, y, m, d)
+                        -> new TimePickerDialog(activity,
+                                (t, h, min)
+                                        -> {
+                                    editDue = LocalDateTime.of(y, m + 1, d, h, min);
+                                    draw();
+                                },
+                                editDue.getHour(), editDue.getMinute(),
+                                android.text.format.DateFormat.is24HourFormat(activity))
+                                .show(),
+                editDue.getYear(), editDue.getMonthValue() - 1, editDue.getDayOfMonth())
+                .show();
+    }
+    private void taskEdit() {
+        boolean create = editTask == null, reopen = !create && "Completed".equals(s(editTask, "state"));
+        title(create             ? editLink.isEmpty() ? "New reminder" : "Schedule task"
+                        : reopen ? "Reopen task"
+                                 : "Complete task");
+        hint(error);
+        if (create)
+            input("Task title", taskTitle, false, 250, v -> taskTitle = v);
+        else {
+            hint(s(editTask, "title"));
+            input("Update comment", taskNote, true, 500, v -> taskNote = v);
+        }
+        if (create || reopen)
+            action("Due "
+                            + editDue.format(DateTimeFormatter.ofPattern(
+                                    "MMM d, yyyy · h:mm a", Locale.getDefault())),
+                    false, this::chooseTime);
+        action(create            ? "Save task"
+                        : reopen ? "Reopen"
+                                 : "Mark completed",
+                true, () -> {
+                    if (create && taskTitle.trim().isEmpty()) {
+                        toast("Enter a task title.");
+                        return;
+                    }
+                    if (!create && taskNote.trim().isEmpty()) {
+                        toast("Enter a short update.");
+                        return;
+                    }
+                    if ((create || reopen) && !editDue.isAfter(LocalDateTime.now())) {
+                        toast("Choose a future date and time.");
+                        return;
+                    }
+                    JSONObject body = create
+                            ? obj("title", taskTitle.trim(), "kind",
+                                      editLink.isEmpty() ? "administrative" : "outreach")
+                            : obj("expectedVersion", editTask.optInt("version"), "state",
+                                      reopen ? "Pending" : "Completed", "comment", taskNote.trim());
+                    if (create && !editLink.isEmpty())
+                        put(body, "leadId", editLink);
+                    if (create || reopen) {
+                        put(body, "dueAt", editDue.atZone(ZoneId.systemDefault()).toInstant().toString());
+                        put(body, "timezone", ZoneId.systemDefault().getId());
+                    }
+                    submitRecord(create                                 ? "createTask"
+                                    : editTask.optBoolean("canEditOwn") ? "updateTask"
+                                                                        : "sharedTask",
+                            s(editTask, "id"), editLink, body);
+                });
+    }
+    private static void put(JSONObject o, String k, Object v) {
+        try {
+            o.put(k, v);
+        } catch (JSONException e) {
+            throw new IllegalArgumentException(e);
+        }
+    }
+    private void submitRecord(String op, String id, String parent, JSONObject body) {
+        if (!pending().isEmpty()) {
+            restorePending();
+            return;
+        }
+        JSONObject pending = obj("op", op, "id", id, "lead", parent, "key", UUID.randomUUID().toString(),
+                "body", body, "issued", System.currentTimeMillis());
+        if (!writes.edit().putString(scope(), pending.toString()).commit()) {
+            toast("Could not prepare the request. Check device storage.");
+            return;
+        }
+        sendRecord(pending);
+    }
+    private void sendRecord(JSONObject receipt) {
+        if (busy)
+            return;
+        busy = true;
+        tab = 2;
+        route = Route.ROOT;
+        draw();
+        String op = s(receipt, "op"), id = s(receipt, "id"), parent = s(receipt, "lead"),
+               key = s(receipt, "key");
+        JSONObject body = receipt.optJSONObject("body");
+        host.action(op.endsWith("Lead")             ? "SAVE_LEAD"
+                        : "createTask".equals(op) ? "CREATE_TASK"
+                                                    : "UPDATE_TASK");
+        Result<JSONObject> response = result(
+                value
+                -> {
+                    busy = false;
+                    writes.edit().remove(scope()).apply();
+                    tasks.reset();
+                    leads.reset();
+                    toast("Saved");
+                    error = "";
+                    if (op.endsWith("Lead")) {
+                        tab = 1;
+                        openLead(s(value, "id").isEmpty() ? id : s(value, "id"));
+                    } else {
+                        taskCompleted = "Completed".equals(s(body, "state"));
+                        tab = 3;
+                        route = Route.ROOT;
+                        enter();
+                    }
+                },
+                ex -> {
+                    busy = false;
+                    error = message(ex);
+                    if (ex.status >= 400 && ex.status < 500 && ex.status != 408 && ex.status != 429) {
+                        writes.edit().remove(scope()).apply();
+                        toast(error);
+                        if (op.endsWith("Lead")) {
+                            tab = 1;
+                            if (!id.isEmpty())
+                                openLead(id);
+                            else {
+                                route = Route.LEAD_EDIT;
+                                draw();
+                            }
+                        } else {
+                            tab = 3;
+                            route = Route.ROOT;
+                            tasks.reset();
+                            enter();
+                        }
+                    } else
+                        draw();
+                });
+        switch (op) {
+            case "createLead" -> api().createLead(body, key, response);
+            case "updateLead" -> api().updateLead(id, body, key, response);
+            case "createTask" -> api().createTask(body, key, response);
+            case "updateTask" -> api().updateTask(id, body, key, response);
+            case "sharedTask" -> api().updateSharedTask(parent, id, body, key, response);
+            default -> {
+                busy = false;
+                writes.edit().remove(scope()).apply();
+                error = "This request could not be reopened.";
+                draw();
+            }
+        }
+    }
+}

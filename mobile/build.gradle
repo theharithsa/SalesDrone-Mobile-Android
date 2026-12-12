@@ -1,0 +1,51 @@
+plugins {
+    id 'com.android.application'
+    id 'com.google.gms.google-services' version '4.6.0' apply false
+}
+
+// The official Android registration is supplied by the workspace owner.
+// Builds without it keep the sample workspace available for offline evaluation.
+if (file('google-services.json').isFile()) {
+    apply plugin: 'com.google.gms.google-services'
+}
+
+def enterpriseCalls = providers.gradleProperty('salesdroneEnterpriseCalls').orElse('false').get().toBoolean()
+
+android {
+    namespace 'com.salesdrone.app'
+    compileSdk { version = release(37) }
+
+    defaultConfig {
+        applicationId 'com.salesdrone.app'
+        minSdk 29
+        targetSdk 37
+        testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
+        versionCode 1
+        versionName '1.0.0'
+        buildConfigField 'boolean', 'ENTERPRISE_CALLS', 'false'
+    }
+    buildFeatures { buildConfig true }
+    buildTypes {
+        debug { buildConfigField 'boolean', 'ENTERPRISE_CALLS', enterpriseCalls.toString() }
+    }
+    if (enterpriseCalls) {
+        sourceSets.debug.manifest.srcFile 'src/enterprise/AndroidManifest.xml'
+    }
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
+
+apply from: 'telemetry.gradle'
+
+dependencies {
+    androidTestImplementation 'androidx.test:runner:1.7.0'
+    androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+    implementation platform('com.google.firebase:firebase-bom:35.3.0')
+    implementation 'com.google.firebase:firebase-auth'
+    implementation 'com.google.firebase:firebase-appcheck-playintegrity'
+    implementation 'androidx.credentials:credentials:1.6.0'
+    implementation 'androidx.credentials:credentials-play-services-auth:1.6.0'
+    implementation 'com.google.android.libraries.identity.googleid:googleid:1.2.1'
+}

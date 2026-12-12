@@ -1,39 +1,50 @@
 # SalesDrone for Android
 
-Sales representatives use SalesDrone to find a lead, review its history and record the next interaction. This Android design milestone explores turning a call or a selected message into an editable lead comment. The walkthrough uses fictional records.
+SalesDrone gives a rep access to their workspace leads, callbacks, tasks and conversation history. The native Android app uses the same authenticated API as [SalesDrone CRM](https://github.com/theharithsa/SalesDrone) and the [iOS app](https://github.com/theharithsa/SalesDrone-Mobile-iOS).
 
-The backend and database live in the [SalesDrone CRM repository](https://github.com/theharithsa/SalesDrone). The mobile workflow reference is the [SalesDrone iOS app](https://github.com/theharithsa/SalesDrone-Mobile-iOS).
+[Watch the native Android walkthrough](design/android/SalesDrone-native-walkthrough.mp4)
 
-## Review the design
+## Run the app
 
-![SalesDrone Android screens showing a rep’s day, lead activity and the floating navigation bar](design/android/SalesDrone-Android-design.png)
+Open the repository in Android Studio, select **mobile**, and run the **crmDebug** variant on Android 10 or later. Use **Continue with Google** for your workspace or **Open demo workspace** to try the app with fictional records stored on the device. Live builds use the Android registration for `com.salesdrone.app` and Firebase App Check.
 
-[Watch the Android walkthrough](design/android/SalesDrone-Android-walkthrough.mp4) · [See the navigation bar in light and dark appearance](design/android/SalesDrone-Android-navigation.png)
-
-To try the same interface on a computer, open [index.html](app/src/main/assets/preview/index.html) from a local checkout in a browser. A narrow window shows the phone layout. The rounded, matte navigation bar keeps **Today**, **Leads**, **Review** and **Tasks** labeled as you switch between them. A marker identifies the current tab. With large text on a narrow screen, the destinations wrap into two rows. Open **Review**, choose the shared message, select a lead, edit the comment and save it. The lead’s timeline shows your approved text.
-
-To run the Android preview, open the repository in Android Studio, install Android SDK Platform 37.0 and run the `app` configuration on an Android 10 or newer emulator or device. The preview bundles its interface in a WebView and stores edits on the review device. Its manifest requests zero Android permissions.
-
-From a local checkout with a configured Android SDK, JDK 17 or newer compatible JDK, and a running emulator, the equivalent commands are below.
+Build and install from a checkout with Android SDK 37 and JDK 17 or a compatible newer JDK.
 
 ```sh
-./gradlew :app:assembleDebug
-adb install -r app/build/outputs/apk/debug/app-debug.apk
-adb shell am start -n com.salesdrone.app.preview/.PreviewActivity
+./gradlew :mobile:assembleCrmDebug
+adb install -r mobile/build/outputs/apk/crm/debug/mobile-crm-debug.apk
+adb shell am start -n com.salesdrone.app/.MainActivity
 ```
 
-On a network-mounted checkout where Gradle cannot lock the project cache, supply `--no-watch-fs --project-cache-dir "$HOME/.gradle/salesdrone-android-project-cache"` to the build command to keep that cache on local disk. To start the Android walkthrough with fresh sample data, use **Clear storage** in the system settings for **SalesDrone Preview**.
+For live sign-in from a fresh checkout, place the registered Android client’s `google-services.json` in `mobile/` before building. The file stays local. The Google sign-in client needs the build’s signing SHA-1, and Play Integrity requires the appropriate signing SHA-256 and app registration. [Firebase Google sign-in](https://firebase.google.com/docs/auth/android/google-signin) · [Firebase Play Integrity setup](https://firebase.google.com/docs/app-check/android/play-integrity-provider)
 
-## Repository structure
+The development APK is registered for Google sign-in. Production workspace verification requires Play app signing and Firebase App Check enrollment for the Play Integrity provider.
+
+## Rep workflows
+
+- **Today** brings together callbacks, open tasks and recent leads.
+- **Leads** supports lookup, lead details and the activity timeline. Workspace capabilities govern CRM actions.
+- **Review** accepts text a rep explicitly shares from another app. Choose a lead, edit the comment, and save it to the timeline.
+- **Tasks** distinguishes personal and lead-linked work. Reps can complete or reopen tasks they manage.
+- **Log a call** from a lead, or open the system dialer and record the outcome on return. The rep supplies the outcome.
+
+The regular app processes selected share text and requests no SMS or call-log permissions. An optional internal debug build can review recent call metadata for one selected lead after the rep grants access. It requires `-PsalesdroneEnterpriseCalls=true` at build time and an authenticated workspace session. Release variants omit call-log permission. Google Play reviews eligibility for enterprise call-log access separately. [Google Play permission policy](https://support.google.com/googleplay/android-developer/answer/10208820?hl=en)
+
+## Monitoring
+
+Dynatrace Android OneAgent monitors the native app. Usage monitoring and Session Replay start enabled on a new installation. Workspace settings let a rep turn sharing off. The app identifies a signed-in rep by their Firebase email and uses an app-scoped device identifier when signed out. [Observability implementation and verification](docs/observability.md)
+
+## Design and source
 
 | Path | Purpose |
 | --- | --- |
-| `app/` | Android preview application and bundled interface |
-| `design/android/` | Motion walkthrough captured from the running design |
-| `docs/` | Mobile workflows, API contracts and observability design |
+| `mobile/` | Native Android CRM client, local demo, Firebase integration and Android device tests |
+| `app/` | Original offline WebView design preview, installable beside the native app |
+| `design/android/` | Android design board, navigation detail and recordings |
+| `docs/` | Data model, API contract and observability notes |
 
-The [product and API design](docs/product-and-api.md) maps the preview to the CRM records and documents the permission constraints for call and message features. The [observability plan](docs/observability.md) covers the planned Android RUM actions, consent and correlation with backend requests. Production integration follows design review.
+![Today, call review and a lead timeline from the design preview](design/android/SalesDrone-Android-design.png)
 
-## Delivery
+[Design walkthrough](design/android/SalesDrone-Android-walkthrough.mp4) · [Navigation in light and dark](design/android/SalesDrone-Android-navigation.png) · [Product and API contract](docs/product-and-api.md)
 
-Android sources, product contracts and review evidence live together so a reviewer can inspect the running behavior alongside its design decisions. Product changes follow the issue and pull-request workflow in [App Launchpad 1.18.0](https://github.com/theharithsa/app-launchpad-template/blob/bad1c398767d43630b45617cdf18d984ed3606b1/.agents/skills/app-launchpad/SKILL.md).
+For the original browser-based design, open [index.html](app/src/main/assets/preview/index.html) from a local checkout. The repository follows the issue and pull-request workflow from [App Launchpad](https://github.com/theharithsa/app-launchpad-template/blob/bad1c398767d43630b45617cdf18d984ed3606b1/.agents/skills/app-launchpad/SKILL.md).

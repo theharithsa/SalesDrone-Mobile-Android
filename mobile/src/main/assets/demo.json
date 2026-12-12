@@ -1,0 +1,101 @@
+{
+  "leads": [
+    {
+      "id": "anika",
+      "name": "Anika Rao",
+      "company": "Northline Studio",
+      "jobTitle": "Design director",
+      "stage": "Qualified",
+      "phone": "+12025550101",
+      "source": "Referral",
+      "assignedToUid": "demo-rep",
+      "version": 1
+    },
+    {
+      "id": "ravi",
+      "name": "Ravi Shah",
+      "company": "Fieldwork Co.",
+      "jobTitle": "Operations lead",
+      "stage": "Working",
+      "phone": "+12025550102",
+      "source": "Referral",
+      "assignedToUid": "demo-rep",
+      "version": 1
+    },
+    {
+      "id": "maya",
+      "name": "Maya Chen",
+      "company": "Atlas Workshop",
+      "jobTitle": "Managing partner",
+      "stage": "New",
+      "phone": "+12025550103",
+      "source": "Referral",
+      "assignedToUid": "demo-rep",
+      "version": 1
+    },
+    {
+      "id": "theo",
+      "name": "Theo Park",
+      "company": "Arc & Loom",
+      "jobTitle": "Founder",
+      "stage": "Working",
+      "phone": "+12025550104",
+      "source": "Referral",
+      "assignedToUid": "demo-rep",
+      "version": 1
+    }
+  ],
+  "activities": [
+    {
+      "id": "anika-note",
+      "leadId": "anika",
+      "type": "note",
+      "notes": "Requested a call to discuss the studio rollout.",
+      "actorUid": "demo-rep",
+      "revision": 1
+    },
+    {
+      "id": "ravi-note",
+      "leadId": "ravi",
+      "type": "note",
+      "notes": "Asked for a walkthrough with the operations team.",
+      "actorUid": "demo-rep",
+      "revision": 1
+    },
+    {
+      "id": "maya-note",
+      "leadId": "maya",
+      "type": "note",
+      "notes": "Enquired about team pricing through the website.",
+      "actorUid": "demo-rep",
+      "revision": 1
+    },
+    {
+      "id": "theo-note",
+      "leadId": "theo",
+      "type": "note",
+      "notes": "Requested an introduction to the product team.",
+      "actorUid": "demo-rep",
+      "revision": 1
+    }
+  ],
+  "tasks": [
+    {
+      "id": "callback",
+      "leadId": "anika",
+      "title": "Call Anika Rao",
+      "kind": "outreach"
+    },
+    {
+      "id": "agenda",
+      "leadId": "ravi",
+      "title": "Send meeting agenda",
+      "kind": "administrative"
+    },
+    {
+      "id": "notes",
+      "title": "Review weekly notes",
+      "kind": "administrative"
+    }
+  ]
+}

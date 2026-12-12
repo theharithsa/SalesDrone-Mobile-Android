@@ -1,47 +1,55 @@
-# Android observability plan
+# Android observability
 
-The pilot should answer three questions. Can a rep complete a comment review? How long does saving take? If it fails, which API request handled the attempt? This is an integration design for the live app. The local design preview uses fictional data and has no Dynatrace dependency.
+The native SalesDrone Android app sends real user monitoring to `SalesDrone_Android` in the configured Dynatrace environment. Both its sample workspace and signed-in workspace use this frontend. The separate design preview APK has no Dynatrace runtime or Android permissions.
 
-## Android setup
+## Build and startup
 
-1. Register a dedicated Android mobile frontend in the intended Dynatrace environment. Take its application ID and beacon URL from its setup screen and provide them through the live build configuration. Keep demo and production traffic distinct. [Android initial setup](https://docs.dynatrace.com/latest/observe/mobile/android/01-initial-setup)
-2. Verify the Gradle wrapper, daemon JVM, AGP and chosen OneAgent release against the current support matrix. Apply the Dynatrace Gradle instrumentation plugin in the root build for the live variant. Configure Grail startup, startup load balancing and user opt-in. Assemble the instrumented variant and verify delivery on a device. [Supported versions](https://docs.dynatrace.com/latest/observe/mobile/android/02-support-and-limitations)
-3. Require an explicit usage-sharing choice before enabling `USER_BEHAVIOR` with `applyUserPrivacyOptions`. The default is `OFF`. Keep Session Replay and crash reporting off for the initial pilot. Keep usage sharing independent of any call-access grant or decision to post a CRM note. Allow withdrawal in Settings. [Android consent settings](https://docs.dynatrace.com/latest/observe/mobile/android/04-privacy-and-data-collection)
+The root Gradle build applies the Dynatrace Android instrumentation plugin and pins OneAgent and Session Replay to `8.351.1.1031`. The `crmDebug` and `crmRelease` variants use application ID `72d38bc7-8431-4de2-b0c3-addb7b78d265`, the supplied mobile beacon, startup load balancing and Grail startup. The Gradle plugin starts the SDK. The application applies the current diagnostics settings and Firebase identity as the primary process starts. [Android setup](https://docs.dynatrace.com/latest/observe/mobile/android/01-initial-setup)
 
-## Events and trace propagation
+`Usage diagnostics` defaults to on. The app applies `USER_BEHAVIOR`, crash reporting, Session Replay and replay on crash. Turning the switch off sets collection to `OFF`, disables both replay modes and disables crash reporting. The preference survives process restarts and is independent of CRM use and call permissions. Recording also depends on the frontend’s capture and sampling settings. [Privacy options](https://docs.dynatrace.com/latest/observe/mobile/android/04-privacy-and-data-collection) · [Mobile replay](https://docs.dynatrace.com/docs/observe/digital-experience/session-replay-latest/configure-session-replay-mobile/latest-session-replay-android)
 
-| Signal | Pilot design |
+The SDK user tag is the current signed-in rep’s email. Signed-out and sample sessions use the app-scoped Android ID prefixed with `device-`, with a random installation ID fallback. Account changes end the preceding visit. Opting back in reapplies the current identity. No phone number or customer email is used as a tag. [User and session API](https://docs.dynatrace.com/latest/observe/mobile/android/09-user-and-session)
+
+## Captured signals
+
+| Signal | Implementation |
 | --- | --- |
-| Navigation and actions | Use stable view and control names such as `Today`, `Open lead`, `Review call`, `Review shared message`, `Save comment` and `Discard draft`. Validate auto-generated labels on actual screens. A customer’s name or a message excerpt must never become a control name in telemetry. |
-| HTTP requests | Use a supported client such as OkHttp. For the SalesDrone API, use the SDK’s W3C context and preserve `traceparent` and the Dynatrace portion of `tracestate` through ingress to the API. Keep one trace context per attempt. Use stable operation names, redact query strings and replace record IDs in URL paths before emission. |
-| Business events | Propose `salesdrone.android.operation.response` for selected HTTP responses. Record the bounded operation (for example `lead.activity.add`), `event.authority=client-observed`, outcome, status, attempt number and `trace_id` from the actual outgoing context. Only the server’s committed activity counts as a saved comment. |
-| Consent and identity | Gate custom events both at request start and at completion so withdrawal or account switching during a request takes effect. Start with anonymous sessions. If rep identification is approved, use an opaque workspace-member tag after consent and clear it on sign-out or withdrawal. |
-| Data exclusions | Exclude phone numbers, call-log IDs, SMS bodies, comments, customer and contact names, search terms, call audio, tokens, headers and request/response bodies. Inspect automatic URL, control, error and exception fields alongside custom attributes. |
+| Native startup and interactions | Automatic SDK instrumentation captures supported native lifecycle, taps and navigation. Named app views use a fixed vocabulary such as Today or Leads. Native Grail action names use control types. Classic action name privacy is also enabled. |
+| Business interactions | `salesdrone.android.interaction` reports a fixed action name when the user opens a CRM workflow or submits a supported change. These are client actions. The CRM record and its timeline confirm a committed save. |
+| Google sign-in | `salesdrone.android.authentication` reports one outcome and an elapsed time for a Google/Firebase credential attempt. A successful attempt uses the authenticated rep’s tag. |
+| API operations | CRM HTTP requests report a fixed route template, method, duration and HTTP status when available. `salesdrone.android.operation.response` records operation, outcome, status and the propagated trace ID when OneAgent supplies it. Routes include session, options, leads, timeline, invitations, tasks and lead-linked tasks. Transport failures carry a separate outcome. |
+| Other supported HTTP requests | OneAgent instruments supported network clients. URL filters exclude the CRM origin and credential-provider endpoints from automatic collection. The CRM client reports sanitized request events once per attempt. |
+| Session Replay | The native replay SDK uses its Safest masking level for text fields, labels, images, web views and switches. Interactions and surrounding layout remain visible. The app does not send customer text as custom replay events. |
 
-Automatic HTTP instrumentation supports OkHttp and HttpURLConnection. The Android SDK can also generate a W3C context for a custom client. If the selected client cannot expose the actual propagated context safely, omit the optional client business-event trace ID and verify linkage from the native request record. [Android HTTP monitoring](https://docs.dynatrace.com/latest/observe/mobile/android/06-web-request-performance) · [Frontend–backend linking](https://docs.dynatrace.com/latest/observe/digital-experience/concepts/frontend-backend-linking)
+The API client never adds token contents, request or response bodies, message text, free-form comments, call metadata, search strings or actual record IDs to these event properties. For each live request the client asks the SDK for W3C trace context, forwards it to the approved HTTPS API origin, and attaches the outgoing traceparent to the sanitized HTTP event. Pending operations are discarded when the user changes identity or disables diagnostics. [Network monitoring](https://docs.dynatrace.com/latest/observe/mobile/android/06-web-request-performance) · [Grail action names](https://docs.dynatrace.com/latest/observe/mobile/android/10-user-actions)
 
-## Pilot verification
+## Verification
 
-Record the build, OS, time window and fictional QA workflow. With consent enabled, open a lead, review a shared message, save and reopen its timeline. Repeat with a stale version and with an interrupted response and retry. Record both attempt counts and the final number of committed notes. Check startup duration by `app_start.type` and compare save latency and HTTP errors by build.
+The native debug APK resolved and packaged the replay SDK. The plugin instrumented the native manifest and classes. A clean build of the design preview produced an APK with zero requested permissions. Grail received native Android user actions, fixed-name business events, a signed-in synthetic email tag, a device tag and a successful authentication event. The three cold-start privacy phases passed on an API 37 emulator. A single credential-free, read-only request to the deployed session endpoint produced one traced HTTP 401 request for `/api/v1/me`. This check did not exercise an authenticated CRM save.
 
-In Users & Sessions, select the test Android session. Substitute its actual session ID below. Inspect both actions and requests so each tap can be compared with its network result. [RUM event fields](https://docs.dynatrace.com/latest/reference/semantic-dictionary/rum/user-events)
+The frontend’s Settings API confirmed 100% RUM and 100% full-session replay, with replay on crash enabled in both Classic and Grail. A fresh native demo visit opened Today, Leads, Review and Tasks. The replay process recorded nonzero frame count, bytes and duration on the emulator. Visual playback in the Dynatrace console remains unverified.
 
-```dql
-fetch user.events, from: -15m
-| filter dt.rum.session.id == "<QA session ID>"
-| filter characteristics.has_user_action or characteristics.has_request
-| fields start_time, view.name, user_action.name, duration,
-    http.response.status_code, trace.id, span.id, request.trace_context_hint
-| sort start_time asc
-```
-
-For the save, copy the native request’s trace ID into the second query. Confirm ingress and API spans and inspect the frontend request’s link to the trace in Dynatrace. A matching ID on a custom business event alone establishes correlation only. If the native link is absent, check the SDK/tenant linking setting, header forwarding, sampling and backend export.
+Use an isolated emulator and synthetic data. This query counts the different signals returned by the device. It reports only the kind of identity observed.
 
 ```dql
-fetch spans, from: -15m
-| filter trace.id == toUid("<32-hex-character trace ID>")
-| fields start_time, service.name, span.name, trace.id, span.id, frontend.link
-| sort start_time asc
+fetch user.events, from: -30m, scanLimitGBytes: 1
+| filter dt.rum.application.id == "72d38bc7-8431-4de2-b0c3-addb7b78d265"
+| summarize records = count(), by: {
+    dt.rum.agent.type, characteristics.has_user_action,
+    characteristics.has_request, characteristics.has_view_summary,
+    device_tag = startsWith(user.identifier, "device-"),
+    qa_tag = user.identifier == "salesdrone-android-qa@example.invalid"
+  }
 ```
 
-Finally, withdraw usage consent while a save is in flight, then relaunch and repeat the workflow. Use a bounded second window to check that new named actions and custom response events cease. Verify that the CRM save still succeeds and that no synthetic customer text or phone-number marker appeared in transmitted telemetry in either window.
+Count client business events by outcome during a known QA window.
+
+```dql
+fetch bizevents, from: -30m, scanLimitGBytes: 1
+| filter startsWith(event.type, "salesdrone.android.")
+| summarize records = count(), by: {event.type, operation, outcome}
+```
+
+Inspect replay availability for completed QA sessions in Experience Vitals or query the associated Grail sessions. For live API verification, open a sanitized request and follow its trace to the ingress and API spans. Confirm the saved activity by reopening the lead’s timeline. Review any replay for masking with a unique, fictional marker. [Session fields](https://docs.dynatrace.com/latest/reference/semantic-dictionary/rum/user-sessions) · [Frontend–backend linking](https://docs.dynatrace.com/latest/observe/digital-experience/concepts/frontend-backend-linking)
+
+The `TelemetryPrivacyTest` instrumentation test accepts a `telemetryPhase` runner argument. On a fresh QA install run `fresh`, force-stop the app, run `withdrawn`, force-stop again and run `restored`. Each launch checks OneAgent’s own privacy options. The sequence exercises listener-before-callback sign-in, duplicate completions, account replacement, manual withdrawal and re-enablement. Use a disposable installation because the sequence changes its local diagnostics preference and emits synthetic identities. The optional `unauthenticatedRead` phase issues one real, read-only GET to the deployed session endpoint with no credentials.
