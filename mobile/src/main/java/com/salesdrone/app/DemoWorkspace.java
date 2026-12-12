@@ -54,15 +54,45 @@ final class DemoWorkspace implements WorkspaceApi {
         return out;
     }
 
-    static JSONObject profile() {
+    JSONObject profile() {
         JSONObject identity =
                 object("uid", UID, "id", UID, "name", "Jordan Diaz", "email", "rep@example.invalid");
         JSONObject member = object("id", UID, "uid", UID, "name", "Jordan Diaz", "role", "SDR", "scope",
                 "all", "active", true, "version", 1, "capabilities",
                 new JSONArray(Arrays.asList(
                         "leads:read", "leads:create", "leads:edit", "activities:write", "tasks:write")));
-        return object("identity", identity, "member", member, "mode", "demo", "preferences", object(),
+        return object("identity", identity, "member", member, "mode", "demo", "preferences", personalPreferences(),
                 "invitation", JSONObject.NULL, "workspaceSettings", object());
+    }
+
+    private JSONObject personalPreferences() {
+        try {
+            return new JSONObject(preferences.getString("personal-settings", "{}"));
+        } catch (org.json.JSONException e) {
+            return object();
+        }
+    }
+
+    @Override public void readSettings(SettingsResource resource, Result<JSONObject> result) {
+        if (resource == SettingsResource.PREFERENCES) result.success(personalPreferences());
+        else result.failure(new ApiError(403, "DEMO", "This setting requires a live workspace."));
+    }
+
+    @Override public void updateSettings(SettingsResource resource, JSONObject body, Result<JSONObject> result) {
+        if (resource != SettingsResource.PREFERENCES) {
+            result.failure(new ApiError(403, "DEMO", "This setting requires a live workspace."));
+            return;
+        }
+        run(result, ignored -> {
+            JSONObject saved = personalPreferences();
+            for (java.util.Iterator<String> keys = body.keys(); keys.hasNext();) {
+                String key = keys.next();
+                saved.put(key, body.get(key));
+            }
+            if (!preferences.edit().putString("personal-settings", saved.toString()).commit())
+                throw new ApiError(0, "STORAGE", "The device could not save your preferences.");
+            return saved;
+        });
     }
 
     private JSONObject load() throws Exception {
@@ -138,6 +168,45 @@ final class DemoWorkspace implements WorkspaceApi {
         });
     }
 
+    // Older persisted demo workspaces acquire their sample inbox on first access.
+    private JSONArray inbox(JSONObject db) throws Exception {
+        JSONArray rows = db.optJSONArray("notifications");
+        if (rows != null) return rows;
+        String created = Instant.now().toString();
+        rows = new JSONArray()
+                .put(object("id", "assigned-anika", "kind", "lead_assigned", "leadId", "anika",
+                        "title", "A lead was assigned to you", "body", "Review Anika Rao’s enquiry.",
+                        "createdAt", created, "readAt", JSONObject.NULL))
+                .put(object("id", "due-callback", "kind", "task_due", "taskId", "callback",
+                        "title", "Callback reminder", "body", "Your scheduled callback is due.",
+                        "createdAt", created, "readAt", JSONObject.NULL));
+        db.put("notifications", rows);
+        store(db);
+        return rows;
+    }
+
+    @Override public void notifications(String cursor, Result<JSONObject> result) {
+        run(result, db -> {
+            JSONArray rows = inbox(db);
+            List<JSONObject> list = new ArrayList<>();
+            for (int i = 0; i < rows.length(); i++) list.add(rows.getJSONObject(i));
+            return page(list, cursor);
+        });
+    }
+
+    @Override public void setNotificationRead(String id, boolean read, Result<JSONObject> result) {
+        run(result, db -> {
+            inbox(db);
+            find(db, "notifications", id).put("readAt", read ? Instant.now().toString() : JSONObject.NULL);
+            store(db);
+            return object("ok", true);
+        });
+    }
+
+    @Override public void task(String id, Result<JSONObject> result) {
+        run(result, db -> find(db, "tasks", id));
+    }
+
     private static JSONObject find(JSONObject db, String collection, String id) throws Exception {
         JSONArray rows = db.getJSONArray(collection);
         for (int i = 0; i < rows.length(); i++)
@@ -171,6 +240,36 @@ final class DemoWorkspace implements WorkspaceApi {
         return object("items", new JSONArray(rows.subList(start, end)), "nextCursor",
                 end < rows.size() ? Integer.toString(end) : JSONObject.NULL);
     }
+    @Override public void companies(String search, String cursor, Result<JSONObject> result) {
+        run(result, db -> {
+            String prefix = search.trim().toLowerCase(Locale.ROOT);
+            java.util.TreeMap<String, JSONObject> names = new java.util.TreeMap<>();
+            JSONArray leads = db.getJSONArray("leads");
+            for (int i = 0; i < leads.length(); i++) {
+                JSONObject lead = leads.getJSONObject(i);
+                String name = lead.optString("company").trim();
+                String key = name.toLowerCase(Locale.ROOT);
+                if (!lead.optBoolean("archived") && !key.isEmpty() && key.startsWith(prefix))
+                    names.putIfAbsent(key, object("key", key, "name", name));
+            }
+            return page(new ArrayList<>(names.values()), cursor);
+        });
+    }
+
+    @Override public void companyLeads(String name, String cursor, Result<JSONObject> result) {
+        run(result, db -> {
+            List<JSONObject> matches = new ArrayList<>();
+            JSONArray leads = db.getJSONArray("leads");
+            for (int i = 0; i < leads.length(); i++) {
+                JSONObject lead = leads.getJSONObject(i);
+                if (!lead.optBoolean("archived") && name.trim().equalsIgnoreCase(lead.optString("company").trim()))
+                    matches.add(lead);
+            }
+            matches.sort(Comparator.comparing(lead -> lead.optString("name")));
+            return page(matches, cursor);
+        });
+    }
+
     public void leads(String field, String search, String cursor, Result<JSONObject> result) {
         run(result, db -> {
             List<JSONObject> matches = new ArrayList<>();
@@ -178,39 +277,86 @@ final class DemoWorkspace implements WorkspaceApi {
             JSONArray rows = db.getJSONArray("leads");
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject lead = rows.getJSONObject(i);
-                String value = field == null || field.isEmpty()
-                        ? lead.optString("name") + " " + lead.optString("company")
-                        : lead.optString(field);
-                if (!lead.optBoolean("archived")
-                        && (needle.isEmpty()
-                                || ("phone".equals(field)
-                                                ? value.equals(needle)
-                                                : value.toLowerCase(Locale.ROOT).contains(needle))))
+                if (!lead.optBoolean("archived") && matchesSearch(db, lead, field, needle))
                     matches.add(lead);
             }
             matches.sort(Comparator.comparing(row -> row.optString("name")));
             return page(matches, cursor);
         });
     }
+    private static boolean matchesSearch(JSONObject db, JSONObject lead, String field, String needle) throws Exception {
+        if (needle.isEmpty()) return true;
+        if (field == null || field.isEmpty()) field = "name";
+        if ("all".equals(field)) {
+            for (String key : Arrays.asList("name", "company", "phone", "email", "source", "zone", "location", "comments", "latestComment", "initialDiscussion"))
+                if (lead.optString(key).toLowerCase(Locale.ROOT).contains(needle)) return true;
+            JSONObject custom = lead.optJSONObject("customFields");
+            if (custom != null) for (java.util.Iterator<String> keys = custom.keys(); keys.hasNext();)
+                if (custom.optString(keys.next()).toLowerCase(Locale.ROOT).contains(needle)) return true;
+            JSONArray notes = db.getJSONArray("activities");
+            for (int i = 0; i < notes.length(); i++) {
+                JSONObject note = notes.getJSONObject(i);
+                if (lead.optString("id").equals(note.optString("leadId")) && "note".equals(note.optString("type"))
+                        && note.optString("notes").toLowerCase(Locale.ROOT).contains(needle)) return true;
+            }
+            return false;
+        }
+        String value = lead.optString(field).toLowerCase(Locale.ROOT);
+        return switch (field) {
+            case "phone", "email" -> value.equals(needle);
+            case "name", "company" -> value.startsWith(needle);
+            default -> value.contains(needle);
+        };
+    }
+
     public void lead(String id, Result<JSONObject> result) {
         run(result, db -> find(db, "leads", id));
     }
 
     public void activities(String id, String cursor, Result<JSONObject> result) {
+        leadCollection(id, LeadCollection.ACTIVITY, cursor, result);
+    }
+
+    @Override public void leadScore(String id, Result<JSONObject> result) {
+        run(result, db -> {
+            find(db, "leads", id);
+            JSONObject scores = db.optJSONObject("scores");
+            JSONObject score = scores == null ? null : scores.optJSONObject(id);
+            return score == null ? object("status", "Ready", "score", JSONObject.NULL, "factors", new JSONArray()) : score;
+        });
+    }
+
+    @Override public void leadCollection(String id, LeadCollection collection, String cursor, Result<JSONObject> result) {
         run(result, db -> {
             find(db, "leads", id);
             List<JSONObject> list = new ArrayList<>();
-            JSONArray rows = db.getJSONArray("activities");
-            for (int i = rows.length() - 1; i >= 0; i--)
-                if (id.equals(rows.getJSONObject(i).optString("leadId")))
-                    list.add(rows.getJSONObject(i));
-            return page(list, cursor);
+            JSONArray rows = db.optJSONArray(collection.path);
+            if (rows != null) for (int i = rows.length() - 1; i >= 0; i--) {
+                JSONObject row = rows.getJSONObject(i);
+                if (!id.equals(row.optString("leadId"))) continue;
+                if (collection == LeadCollection.TASKS) {
+                    row.put("responsible", object("id", UID, "name", "Jordan Diaz"));
+                    row.put("sharedLeadContext", id);
+                }
+                list.add(row);
+            }
+            if (collection == LeadCollection.TASKS) list.sort(Comparator.comparing(row -> row.optString("dueAt")));
+            JSONObject page = page(list, cursor);
+            if (collection == LeadCollection.JOURNEY) {
+                boolean fromCreation = list.stream().anyMatch(row -> row.optInt("leadVersion") == 1);
+                page.put("historyComplete", fromCreation);
+            }
+            return page;
         });
     }
     public void fieldOptions(Result<JSONObject> result) {
         run(result,
                 db
-                -> object("version", 1, "values",
+                -> object("version", 1, "customFields", new JSONArray(Arrays.asList(
+                        object("id", "cf_rollout", "label", "Rollout scope", "type", "text"),
+                        object("id", "cf_channels", "label", "Preferred channels", "type", "multiSelect",
+                                "options", new JSONArray(Arrays.asList("Email", "Phone", "Meeting"))))),
+                        "values",
                         object("stage",
                                 new JSONArray(Arrays.asList("New", "Working", "Qualified", "Meeting booked",
                                         "Nurture", "Disqualified", "Won")),
@@ -242,19 +388,51 @@ final class DemoWorkspace implements WorkspaceApi {
             copyLeadFields(row, body);
             bump(row);
             db.getJSONArray("leads").put(row);
+            recordStage(db, row, "");
+            recordDiscussion(db, row, "");
             return row;
         });
     }
     private static void copyLeadFields(JSONObject row, JSONObject body) throws Exception {
         update(row, body, "name", "company", "phone", "countryCode", "email", "source", "stage", "jobTitle",
-                "location", "comments", "initialDiscussion", "enquiryDate", "customFields");
+                "location", "zone", "legacyStatus", "website", "comments", "initialDiscussion", "enquiryDate");
+        JSONObject patch = body.optJSONObject("customFields");
+        if (patch != null) {
+            JSONObject values = row.optJSONObject("customFields");
+            if (values == null) values = new JSONObject();
+            for (java.util.Iterator<String> it = patch.keys(); it.hasNext();) {
+                String key = it.next();
+                values.put(key, patch.get(key));
+            }
+            row.put("customFields", values);
+        }
+    }
+
+    private static void recordDiscussion(JSONObject db, JSONObject lead, String prior) throws Exception {
+        String notes = lead.optString("initialDiscussion").trim();
+        if (notes.isEmpty() || notes.equals(prior)) return;
+        db.getJSONArray("activities").put(object("id", UUID.randomUUID().toString(), "leadId", lead.getString("id"),
+                "type", "note", "notes", notes, "actorUid", UID, "revision", 1, "createdAt", lead.getString("updatedAt")));
+        lead.put("latestComment", notes);
+    }
+
+    private static void recordStage(JSONObject db, JSONObject row, String from) throws Exception {
+        String to = row.optString("stage");
+        if (from.equals(to)) return;
+        JSONArray changes = db.optJSONArray("journey");
+        if (changes == null) db.put("journey", changes = new JSONArray());
+        changes.put(object("id", UUID.randomUUID().toString(), "leadId", row.getString("id"),
+                "from", from, "to", to, "leadVersion", row.optInt("version"), "createdAt", row.getString("updatedAt")));
     }
     public void updateLead(String id, JSONObject body, String key, Result<JSONObject> result) {
         write("leads/" + id, body, key, result, db -> {
             JSONObject lead = find(db, "leads", id);
             checkVersion(lead, body);
+            String oldStage = lead.optString("stage"), oldDiscussion = lead.optString("initialDiscussion");
             copyLeadFields(lead, body);
             bump(lead);
+            recordStage(db, lead, oldStage);
+            recordDiscussion(db, lead, oldDiscussion);
             return lead;
         });
     }

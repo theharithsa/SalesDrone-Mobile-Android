@@ -15,9 +15,11 @@ import java.util.function.BiConsumer;
 /** GA4 events use only fixed product vocabulary. Customer records and rep identity stay out of parameters. */
 public final class ProductAnalytics {
     public enum Screen {
+        COMPANIES, COMPANY_LEADS, SETTINGS_PROFILE, SETTINGS_APPEARANCE, SETTINGS_REMINDERS, SETTINGS_EMAIL,
+        SETTINGS_POLICY, SETTINGS_WEB, SETTINGS_ABOUT,
         SIGN_IN, INVITATION, TODAY, LEADS, REVIEW, TASKS, LEAD_DETAIL, WORKSPACE, LEAD_CREATE, LEAD_EDIT,
         TASK_CREATE, TASK_COMPLETE, TASK_REOPEN, CALL_REVIEW, COMMENT_REVIEW, SHARED_MESSAGE_REVIEW,
-        LEAD_PICKER
+        NOTIFICATIONS, LEAD_PICKER
     }
 
     public enum Event {

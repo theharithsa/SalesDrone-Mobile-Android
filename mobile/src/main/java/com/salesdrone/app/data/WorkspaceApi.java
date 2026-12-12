@@ -4,10 +4,25 @@ import org.json.JSONObject;
 
 /** Rep workflows use the same server-shaped objects in a real or sample workspace. */
 public interface WorkspaceApi {
+    enum SettingsResource { PREFERENCES, EMAIL, POLICY }
+    void readSettings(SettingsResource resource, Result<JSONObject> result);
+    void updateSettings(SettingsResource resource, JSONObject body, Result<JSONObject> result);
     void leads(String field, String search, String cursor, Result<JSONObject> result);
+    void companies(String search, String cursor, Result<JSONObject> result);
+    void companyLeads(String name, String cursor, Result<JSONObject> result);
     void lead(String id, Result<JSONObject> result);
+    enum LeadCollection {
+        ACTIVITY("activities"), TASKS("tasks"), JOURNEY("journey"), FILES("attachments");
+        public final String path;
+        LeadCollection(String path) { this.path = path; }
+    }
+    void leadScore(String id, Result<JSONObject> result);
+    void leadCollection(String id, LeadCollection collection, String cursor, Result<JSONObject> result);
     void activities(String id, String cursor, Result<JSONObject> result);
     void fieldOptions(Result<JSONObject> result);
+    void notifications(String cursor, Result<JSONObject> result);
+    void setNotificationRead(String id, boolean read, Result<JSONObject> result);
+    void task(String id, Result<JSONObject> result);
     void tasks(String cursor, Result<JSONObject> result);
     void createLead(JSONObject body, String key, Result<JSONObject> result);
     void updateLead(String id, JSONObject body, String key, Result<JSONObject> result);

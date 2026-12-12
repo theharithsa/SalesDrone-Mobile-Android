@@ -2,7 +2,7 @@
 
 SalesDrone gives a rep access to their workspace leads, callbacks, tasks and conversation history. The native Android app uses the same authenticated API as [SalesDrone CRM](https://github.com/theharithsa/SalesDrone) and the [iOS app](https://github.com/theharithsa/SalesDrone-Mobile-iOS).
 
-[Watch the native Android walkthrough](design/android/SalesDrone-native-walkthrough.mp4)
+[Watch the Android 1.1 walkthrough](design/android/SalesDrone-1.1-native-review.mp4) · [Compare Android with the web app](docs/web-android-parity.md)
 
 ## Run the app
 
@@ -47,8 +47,8 @@ Google Analytics for Firebase measures screen visits, sign-in, and lead, call, c
 | `design/android/` | Android design board, navigation detail and recordings |
 | `docs/` | Data model, API contract and observability notes |
 
-![Today, call review and a lead timeline from the design preview](design/android/SalesDrone-Android-design.png)
+<img src="design/android/native-lead.png" width="245" alt="Native Android lead overview with contact details and activity sections"> <img src="design/android/native-settings.png" width="245" alt="Native Android workspace settings in the demo">
 
-[Design walkthrough](design/android/SalesDrone-Android-walkthrough.mp4) · [Navigation in light and dark](design/android/SalesDrone-Android-navigation.png) · [Product and API contract](docs/product-and-api.md)
+[Call and comment walkthrough](design/android/SalesDrone-native-walkthrough.mp4) · [Design walkthrough](design/android/SalesDrone-Android-walkthrough.mp4) · [Navigation in light and dark](design/android/SalesDrone-Android-navigation.png) · [Product and API contract](docs/product-and-api.md)
 
 For the original browser-based design, open [index.html](app/src/main/assets/preview/index.html) from a local checkout. The repository follows the issue and pull-request workflow from [App Launchpad](https://github.com/theharithsa/app-launchpad-template/blob/bad1c398767d43630b45617cdf18d984ed3606b1/.agents/skills/app-launchpad/SKILL.md).

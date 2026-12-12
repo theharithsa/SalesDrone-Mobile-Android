@@ -31,8 +31,6 @@ public final class LeadCreateInput {
     }
 
     public static void validate(JSONObject body) throws ApiError {
-        if (body.optString("name").trim().isEmpty())
-            throw new ApiError(400, "NAME_REQUIRED", "Enter the lead’s name.");
         String phone = body.optString("phone").trim();
         if (phone.isEmpty()) throw new ApiError(400, "PHONE_REQUIRED", "Enter a phone number.");
         if (phone.length() > 40 || !validPhone(phone)) throw new ApiError(400, "PHONE", "Enter a phone number with 7 to 15 digits.");

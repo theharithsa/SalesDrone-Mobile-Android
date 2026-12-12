@@ -53,16 +53,24 @@ public final class SalesUi {
         void importCall(String leadId, String phone);
     }
 
-    private enum Route { SIGN, ROOT, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
+    private enum Route { SIGN, ROOT, INBOX, COMPANIES, COMPANY_LEADS, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
     private static final String[] TABS = {"Today", "Leads", "Review", "Tasks"};
     private final Activity activity;
     private final Host host;
     private final Widgets w;
     private final NativeShell shell;
-    private final SharedPreferences settings, writes;
+    private final WorkspaceSettings workspaceSettings;
+    private final SharedPreferences writes;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final int[] offsets = new int[4];
+    private final Page inbox = new Page(), companies = new Page(), companyMembers = new Page();
+    private String companyQuery = "", selectedCompany = "";
+    private Route detailReturn = Route.ROOT;
+    private boolean updatingNotification;
     private Screen lastReportedScreen;
+    private Route drawnRoute;
+    private int drawnTab, drawnDepth;
+    private String drawnSettings = "";
     private boolean foreground, lastScreenWasDemo;
     private Route route = Route.SIGN, workspaceReturn = Route.ROOT, formReturn = Route.ROOT;
     private JSONObject profile, lead, fields, invitation;
@@ -72,16 +80,31 @@ public final class SalesUi {
     private Draft draft;
     private final Page leads = new Page(), tasks = new Page(), timeline = new Page(), choices = new Page();
 
+    private enum LeadPanel {
+        INFO("Overview", null), ACTIVITY("Activity", WorkspaceApi.LeadCollection.ACTIVITY),
+        TASKS("Tasks", WorkspaceApi.LeadCollection.TASKS), JOURNEY("Journey", WorkspaceApi.LeadCollection.JOURNEY),
+        FILES("Files", WorkspaceApi.LeadCollection.FILES), SCORE("Score", null);
+        final String label;
+        final WorkspaceApi.LeadCollection collection;
+        LeadPanel(String label, WorkspaceApi.LeadCollection collection) { this.label = label; this.collection = collection; }
+    }
+    private LeadPanel leadPanel = LeadPanel.INFO;
+    private final EnumMap<LeadPanel, Page> leadPages = new EnumMap<>(LeadPanel.class);
+    private String activityFilter = "All", scoreError = "";
+    private JSONObject score;
+    private boolean scoreLoading;
+
     private static final class Page {
         final ArrayList<JSONObject> items = new ArrayList<>();
-        boolean loaded, loading;
+        boolean loaded, loading, historyComplete;
         String next = "", error = "";
-        int stamp;
+        int stamp, errorStatus;
         void reset() {
             stamp++;
             items.clear();
-            loaded = loading = false;
+            loaded = loading = historyComplete = false;
             next = error = "";
+            errorStatus = 0;
         }
     }
     private static final class Draft {
@@ -99,9 +122,12 @@ public final class SalesUi {
         this.activity = activity;
         this.host = host;
         w = new Widgets(activity);
-        shell = new NativeShell(w);
-        settings = activity.getSharedPreferences("native-appearance", Activity.MODE_PRIVATE);
+        shell = new NativeShell(w, this::selectTab);
+        SharedPreferences settings = activity.getSharedPreferences("native-appearance", Activity.MODE_PRIVATE);
         writes = activity.getSharedPreferences("native-pending-review", Activity.MODE_PRIVATE);
+        workspaceSettings = new WorkspaceSettings(w, host, () -> {
+            if (route == Route.WORKSPACE) draw();
+        }, this::signOut, this::diagnosticsControl, settings);
     }
     public void start() {
         started = true;
@@ -167,11 +193,20 @@ public final class SalesUi {
                     return true;
         return false;
     }
-    private static String date(String raw, boolean time) {
+    private ZoneId displayZone() {
+        JSONObject preferences = profile == null ? null : profile.optJSONObject("preferences");
+        try {
+            return ZoneId.of(s(preferences, "timezone"));
+        } catch (DateTimeException ignored) {
+            return ZoneId.systemDefault();
+        }
+    }
+
+    private String date(String raw, boolean time) {
         if (raw.isEmpty())
             return "";
         try {
-            ZonedDateTime z = OffsetDateTime.parse(raw).atZoneSameInstant(ZoneId.systemDefault());
+            ZonedDateTime z = OffsetDateTime.parse(raw).atZoneSameInstant(displayZone());
             return z.format(DateTimeFormatter.ofPattern(
                     time ? "MMM d · h:mm a" : "EEE, MMM d", Locale.getDefault()));
         } catch (java.time.DateTimeException e) {
@@ -229,6 +264,7 @@ public final class SalesUi {
                         return;
                     }
                     profile = p;
+                    if (cap("leads:read")) fetchFields();
                     invitation = null;
                     route = Route.ROOT;
                     if (!shared.isEmpty())
@@ -244,13 +280,23 @@ public final class SalesUi {
                 }));
     }
     private void signOut() {
+        inbox.reset();
+        detailReturn = Route.ROOT;
         epoch++;
         writes.edit().remove(scope()).apply();
         host.signOut();
+        workspaceSettings.reset();
+        companies.reset();
+        companyMembers.reset();
+        companyQuery = selectedCompany = "";
         profile = lead = fields = invitation = null;
         editLead = editTask = null;
-        taskTitle = taskNote = editName = editCompany = editPhone = "";
+        taskTitle = taskNote = "";
+        leadDraft.clear();
         customDraft = new JSONObject();
+        score = null;
+        scoreError = "";
+        leadPages.clear();
         draft = null;
         shared = query = find = leadId = error = "";
         Arrays.fill(offsets, 0);
@@ -263,6 +309,11 @@ public final class SalesUi {
     }
     private void enter() {
         draw();
+        if (route == Route.COMPANIES || route == Route.COMPANY_LEADS) {
+            Page page = route == Route.COMPANIES ? companies : companyMembers;
+            if (fields == null) fetchFields();
+            else if (!page.loaded && !page.loading) loadCompanyPage(false);
+        }
         if (route == Route.ROOT) {
             if ((tab == 0 || tab == 3) && !tasks.loaded)
                 loadTasks(false);
@@ -275,6 +326,16 @@ public final class SalesUi {
             toast("Finishing the current request.");
             return;
         }
+        if (route == Route.WORKSPACE) {
+            workspaceSettings.leave(() -> {
+                workspaceSettings.reset();
+                showTab(index);
+            });
+            return;
+        }
+        showTab(index);
+    }
+    private void showTab(int index) {
         if (index == tab && route == Route.ROOT) {
             shell.scroll.scrollTo(0, 0);
             offsets[tab] = 0;
@@ -314,14 +375,28 @@ public final class SalesUi {
                 route = editorHome;
                 enter();
                 return true;
-            case DETAIL:
+            case COMPANY_LEADS:
+                route = Route.COMPANIES;
+                enter();
+                return true;
+            case COMPANIES:
+            case INBOX:
                 route = Route.ROOT;
                 enter();
                 return true;
-            case WORKSPACE:
-                route = workspaceReturn;
+            case DETAIL:
+                route = detailReturn;
                 enter();
                 return true;
+            case WORKSPACE:
+                return workspaceSettings.leave(() -> {
+                    if (workspaceDepth() > 0) workspaceSettings.home();
+                    else {
+                        workspaceSettings.reset();
+                        route = workspaceReturn;
+                        enter();
+                    }
+                });
             case ROOT:
                 if (tab != 0) {
                     selectTab(0);
@@ -380,16 +455,61 @@ public final class SalesUi {
         launchDraft(next, id, Route.DETAIL);
     }
 
+    private int destinationDepth(Route destination) {
+        return switch (destination) {
+            case SIGN, ROOT -> 0;
+            case COMPANY_LEADS -> 2;
+            case DETAIL -> 1 + (detailReturn == Route.COMPANY_LEADS ? 2 : detailReturn == Route.INBOX ? 1 : 0);
+            default -> 1;
+        };
+    }
+
+    private NativeShell.Motion motion() {
+        String settingsDestination = route == Route.WORKSPACE ? workspacePageName() : "";
+        int depth = switch (route) {
+            case LEAD_EDIT, TASK_EDIT -> 1 + destinationDepth(editorHome);
+            case FORM -> 1 + destinationDepth(formReturn);
+            case PICK -> 2 + destinationDepth(formReturn);
+            case WORKSPACE -> 1 + destinationDepth(workspaceReturn) + workspaceDepth();
+            default -> destinationDepth(route);
+        };
+        NativeShell.Motion movement;
+        if (drawnRoute == route && drawnTab == tab && drawnSettings.equals(settingsDestination))
+            movement = NativeShell.Motion.SAME;
+        else if (drawnRoute == null || route == Route.SIGN || drawnRoute == Route.SIGN)
+            movement = NativeShell.Motion.REPLACE;
+        else if (drawnRoute == Route.ROOT && route == Route.ROOT)
+            movement = NativeShell.Motion.TAB;
+        else
+            movement = depth < drawnDepth ? NativeShell.Motion.BACK : NativeShell.Motion.FORWARD;
+        drawnRoute = route;
+        drawnTab = tab;
+        drawnDepth = depth;
+        drawnSettings = settingsDestination;
+        return movement;
+    }
+
     private void draw() {
         boolean systemDark =
                 (activity.getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
-        w.theme(settings.getBoolean("dark", systemDark));
+        String theme = workspaceSettings.appearance(profile == null ? null : profile.optJSONObject("preferences"));
+        w.theme(switch (theme) {
+            case "dark" -> true;
+            case "light" -> false;
+            default -> systemDark;
+        });
         String previous = switch (route) {
-            case DETAIL, LEAD_EDIT, TASK_EDIT -> TABS[tab];
+            case COMPANIES -> "Leads";
+            case COMPANY_LEADS -> "Companies";
+            case DETAIL -> detailReturn == Route.COMPANY_LEADS ? "Company leads"
+                    : detailReturn == Route.INBOX ? "Notifications" : TABS[tab];
+            case LEAD_EDIT, TASK_EDIT -> editorHome == Route.COMPANY_LEADS ? "Company leads"
+                    : editorHome == Route.DETAIL ? "Lead" : editorHome == Route.INBOX ? "Notifications" : TABS[tab];
             case FORM -> formReturn == Route.DETAIL ? "Lead" : "Review";
+            case INBOX -> "Today";
             case PICK -> "Review";
-            case WORKSPACE -> workspaceReturn == Route.DETAIL ? "Lead" : TABS[tab];
+            case WORKSPACE -> workspaceDepth() > 0 ? "Settings" : workspaceReturn == Route.DETAIL ? "Lead" : TABS[tab];
             default -> null;
         };
         String initials = null;
@@ -398,8 +518,9 @@ public final class SalesUi {
             initials =
                     name.isEmpty() ? "Me" : String.valueOf(name.charAt(0)).toUpperCase(Locale.getDefault());
         }
-        shell.begin(previous, initials, this::back, () -> {
+        shell.begin(motion(), previous, initials, this::back, () -> {
             rememberOffset();
+            workspaceSettings.reset();
             workspaceReturn = route;
             route = Route.WORKSPACE;
             host.action("OPEN_WORKSPACE");
@@ -416,6 +537,8 @@ public final class SalesUi {
                     default -> taskList();
                 }
             }
+            case INBOX -> notificationList();
+            case COMPANIES, COMPANY_LEADS -> companyDirectory();
             case WORKSPACE -> workspace();
             case DETAIL -> detail();
             case FORM -> form();
@@ -423,8 +546,7 @@ public final class SalesUi {
             case LEAD_EDIT -> leadEdit();
             case TASK_EDIT -> taskEdit();
         }
-        if (route == Route.ROOT || route == Route.DETAIL || route == Route.WORKSPACE)
-            shell.nav(tab, this::selectTab);
+        shell.nav(route == Route.ROOT || route == Route.DETAIL || route == Route.WORKSPACE ? tab : -1);
         if (route == Route.ROOT) {
             ScrollView target = shell.scroll;
             int offset = offsets[tab];
@@ -442,8 +564,11 @@ public final class SalesUi {
                 case 2 -> Screen.REVIEW;
                 default -> Screen.TASKS;
             };
+            case INBOX -> Screen.NOTIFICATIONS;
+            case COMPANIES -> Screen.COMPANIES;
+            case COMPANY_LEADS -> Screen.COMPANY_LEADS;
             case DETAIL -> Screen.LEAD_DETAIL;
-            case WORKSPACE -> Screen.WORKSPACE;
+            case WORKSPACE -> workspaceSettings.page.screen;
             case PICK -> Screen.LEAD_PICKER;
             case LEAD_EDIT -> editLead == null ? Screen.LEAD_CREATE : Screen.LEAD_EDIT;
             case TASK_EDIT -> editTask == null ? Screen.TASK_CREATE
@@ -532,24 +657,12 @@ public final class SalesUi {
         hint("The demo uses fictional records stored on this device.");
         diagnosticsControl();
     }
-    private void workspace() {
-        title("Workspace");
-        JSONObject identity = profile.optJSONObject("identity");
-        section(host.isDemo() ? "Demo workspace" : s(identity, "name"));
-        hint(join(s(identity, "email"), s(profile.optJSONObject("member"), "role")));
-        Switch dark = new Switch(activity);
-        dark.setText("Dark appearance");
-        dark.setTextColor(w.ink);
-        dark.setChecked(w.dark);
-        dark.setMinHeight(w.dp(48));
-        dark.setOnCheckedChangeListener((v, on) -> {
-            settings.edit().putBoolean("dark", on).apply();
-            draw();
-        });
-        add(dark, 12);
-        diagnosticsControl();
-        action(host.isDemo() ? "Leave demo" : "Sign out", false, this::signOut);
+    private int workspaceDepth() {
+        return workspaceSettings.page == WorkspaceSettings.Page.HOME ? 0 : 1;
     }
+    private String workspacePageName() { return workspaceSettings.page.name(); }
+    private void workspace() { workspaceSettings.render(shell.body, profile); }
+
     private void diagnosticsControl() {
         Switch metrics = new Switch(activity);
         metrics.setText("Usage diagnostics");
@@ -577,6 +690,7 @@ public final class SalesUi {
             page.reset();
         int stamp = page.stamp;
         page.loading = true;
+        page.errorStatus = 0;
         page.error = "";
         update.run();
         request.accept(more ? page.next : null,
@@ -587,6 +701,7 @@ public final class SalesUi {
                                 return;
                             page.loading = false;
                             page.loaded = true;
+                            page.historyComplete = response.optBoolean("historyComplete");
                             JSONArray a = response.optJSONArray("items");
                             if (a != null)
                                 for (int i = 0; i < a.length(); i++) {
@@ -602,7 +717,12 @@ public final class SalesUi {
                                 return;
                             page.loading = false;
                             page.loaded = true;
+                            page.errorStatus = ex.status;
                             page.error = message(ex);
+                            if (accessDenied(ex.status)) {
+                                page.items.clear();
+                                page.next = "";
+                            }
                             update.run();
                         }));
     }
@@ -615,7 +735,7 @@ public final class SalesUi {
     private void loadLeads(boolean picker, boolean more) {
         Page page = picker ? choices : leads;
         fetch(page, more,
-                (c, r) -> api().leads(picker ? "name" : searchField, picker ? find : query, c, r), () -> {
+                (c, r) -> api().leads(effectiveSearchField(picker), picker ? find : query, c, r), () -> {
                     if (picker && route == Route.PICK)
                         draw();
                     if (!picker && (tab == 0 || tab == 1))
@@ -633,8 +753,64 @@ public final class SalesUi {
         if (!page.loading && !page.next.isEmpty() && page.error.isEmpty())
             action("Load more", false, more);
     }
+    private void loadInbox(boolean more) {
+        fetch(inbox, more, api()::notifications, () -> {
+            if (route == Route.INBOX) draw();
+        });
+    }
+
+    private void notificationList() {
+        title("Notifications");
+        if (!cap("leads:read")) return;
+        for (JSONObject notice : inbox.items) {
+            boolean read = notice.optBoolean("read", !s(notice, "readAt").isEmpty());
+            String id = s(notice, "id");
+            row(s(notice, "title"), join(read ? "Read" : "Unread", date(s(notice, "createdAt"), true)), null);
+            hint(s(notice, "body"));
+            if (!s(notice, "taskId").isEmpty()) {
+                action("View task", false, () -> {
+                    int stamp = inbox.stamp;
+                    api().task(s(notice, "taskId"), result(task -> {
+                        if (route != Route.INBOX || inbox.stamp != stamp) return;
+                        boolean own = cap("tasks:write") && s(profile.optJSONObject("identity"), "uid").equals(s(task, "recipientUid"));
+                        put(task, "canEditOwn", own);
+                        taskActions(task);
+                    }, ex -> { if (route == Route.INBOX && inbox.stamp == stamp) toast(message(ex)); }));
+                });
+            } else if (!s(notice, "leadId").isEmpty()) {
+                action("View lead", false, () -> openLead(s(notice, "leadId")));
+            }
+            Button toggle = w.button(read ? "Mark as unread" : "Mark as read", false,
+                    () -> changeNotification(id, notice, !read));
+            toggle.setEnabled(!updatingNotification);
+            add(toggle, 4);
+        }
+        footer(inbox, "Your inbox is empty.", () -> loadInbox(true), () -> loadInbox(false));
+    }
+
+    private void changeNotification(String id, JSONObject notice, boolean read) {
+        if (updatingNotification) return;
+        updatingNotification = true;
+        int stamp = inbox.stamp;
+        draw();
+        api().setNotificationRead(id, read, result(ignored -> {
+            if (inbox.stamp != stamp) return;
+            put(notice, "read", read);
+            updatingNotification = false;
+            if (route == Route.INBOX) draw();
+        }, ex -> {
+            if (inbox.stamp != stamp) return;
+            updatingNotification = false;
+            if (route == Route.INBOX) {
+                toast(message(ex));
+                if (ex.status == 403 || ex.status == 404) loadInbox(false);
+                else draw();
+            }
+        }));
+    }
+
     private void today() {
-        eyebrow(LocalDate.now().format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
+        eyebrow(LocalDate.now(displayZone()).format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
         title("Today");
         ArrayList<JSONObject> open = new ArrayList<>();
         for (JSONObject t : tasks.items)
@@ -665,9 +841,9 @@ public final class SalesUi {
             copy.addView(w.text("NEXT CALLBACK", 11, Widgets.color("#264668"), true));
             String when = s(callback, "dueAt");
             try {
-                ZonedDateTime z = OffsetDateTime.parse(when).atZoneSameInstant(ZoneId.systemDefault());
+                ZonedDateTime z = OffsetDateTime.parse(when).atZoneSameInstant(displayZone());
                 when = z.format(DateTimeFormatter.ofPattern(
-                        z.toLocalDate().equals(LocalDate.now()) ? "h:mm a" : "MMM d · h:mm a",
+                        z.toLocalDate().equals(LocalDate.now(displayZone())) ? "h:mm a" : "MMM d · h:mm a",
                         Locale.getDefault()));
             } catch (Exception ignored) {
             }
@@ -675,10 +851,10 @@ public final class SalesUi {
             w.pad(whenText, 0, 4, 0, 10);
             copy.addView(whenText);
             JSONObject person = callback.optJSONObject("lead");
-            copy.addView(w.text(person == null ? s(callback, "title") : s(person, "name"), 17,
-                    Widgets.color("#163b67"), true));
-            if (person != null && !s(person, "company").isEmpty())
-                copy.addView(w.text(s(person, "company"), 13, Widgets.color("#264668"), false));
+            copy.addView(w.text(leadDisplayName(person), 17, Widgets.color("#163b67"), true));
+            String company = visibleValue(person, "company");
+            if (!company.isEmpty())
+                copy.addView(w.text(company, 13, Widgets.color("#264668"), false));
             tile.addView(copy);
             add(tile, 12);
         }
@@ -695,6 +871,14 @@ public final class SalesUi {
         reviewCard.addView(summary, w.grow());
         reviewCard.addView(w.icon(R.drawable.ui_arrow, Color.WHITE), w.dp(20), w.dp(20));
         add(reviewCard, 12);
+        if (cap("leads:read"))
+            action("Notifications", false, () -> {
+                rememberOffset();
+                route = Route.INBOX;
+                updatingNotification = false;
+                inbox.reset();
+                loadInbox(false);
+            });
         section("Agenda");
         if (open.isEmpty() && tasks.loaded && tasks.error.isEmpty())
             hint("No pending tasks on this page.");
@@ -723,7 +907,7 @@ public final class SalesUi {
         }
     }
     private void leadRow(JSONObject l, boolean picker) {
-        row(s(l, "name").isEmpty() ? "Unnamed lead" : s(l, "name"), join(s(l, "company"), s(l, "stage")),
+        row(leadDisplayName(l), join(visibleValue(l, "company"), visibleValue(l, "stage")),
                 () -> {
                     if (picker) {
                         Draft d = draft;
@@ -735,17 +919,39 @@ public final class SalesUi {
                         openLead(s(l, "id"));
                 });
     }
+    private String effectiveSearchField(boolean picker) {
+        String key = picker ? "name" : searchField;
+        return LeadFields.visible(fields, key) ? key : "all";
+    }
+
+    private String searchFieldLabel(String key) {
+        return "all".equals(key) ? "All fields" : LeadFields.label(fields, key);
+    }
+
     private void leadList(boolean picker) {
         title(picker ? "Choose lead" : "Leads");
         if (!cap("leads:read")) {
             hint("Your role cannot read leads.");
             return;
         }
-        if (!picker && cap("leads:create"))
-            action("Add lead", false, () -> openLeadEdit(null));
+        if (fields == null) {
+            if (fieldsLoading) hint("Loading workspace fields…");
+            else action("Retry workspace fields", false, () -> { fetchFields(); draw(); });
+            return;
+        }
+        if (!picker) {
+            LinearLayout actions = w.row();
+            if (cap("leads:create"))
+                actions.addView(w.button("Add lead", true, () -> openLeadEdit(null)), w.grow());
+            LinearLayout.LayoutParams params = w.grow();
+            if (actions.getChildCount() > 0) params.setMarginStart(w.dp(8));
+            actions.addView(w.button("Companies", false, this::openCompanies), params);
+            add(actions, 12);
+        }
         LinearLayout search = w.row();
         EditText field = w.input(picker ? find : query, false);
-        field.setHint(picker ? "Search by name" : "Search by " + searchField);
+        String searchKey = effectiveSearchField(picker);
+        field.setHint("all".equals(searchKey) ? "Search all fields" : "Search by " + searchFieldLabel(searchKey).toLowerCase(Locale.getDefault()));
         field.setContentDescription(field.getHint());
         field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
         search.addView(field, w.grow());
@@ -761,6 +967,7 @@ public final class SalesUi {
                 offsets[1] = 0;
             if (!term.isEmpty() && !(picker ? choices : leads).loading)
                 ProductAnalytics.event(Event.LEAD_SEARCHED, host.isDemo());
+            (picker ? choices : leads).reset();
             loadLeads(picker, false);
         };
         field.setOnEditorActionListener((v, id, e) -> {
@@ -773,69 +980,259 @@ public final class SalesUi {
         Button go = w.button("Search", false, submit);
         search.addView(go);
         add(search, 12);
-        if (!picker)
-            action("Search field: " + searchField, false,
-                    ()
-                            -> new AlertDialog.Builder(activity)
-                                    .setTitle("Search leads by")
-                                    .setItems(new String[] {"Name", "Company", "Phone"},
-                                            (d, k) -> {
-                                                searchField = new String[] {"name", "company", "phone"}[k];
-                                                query = "";
-                                                loadLeads(false, false);
-                                            })
-                                    .show());
+        if (!picker) {
+            List<String> keys = new ArrayList<>();
+            for (String key : Arrays.asList("name", "company", "phone", "email", "location", "zone"))
+                if (LeadFields.visible(fields, key)) keys.add(key);
+            keys.add("all");
+            String[] labels = keys.stream().map(this::searchFieldLabel).toArray(String[]::new);
+            action("Search field · " + searchFieldLabel(searchKey), false,
+                    () -> new AlertDialog.Builder(activity).setTitle("Search leads by").setItems(labels, (dialog, index) -> {
+                        searchField = keys.get(index);
+                        leads.reset();
+                        query = "";
+                        loadLeads(false, false);
+                    }).show());
+        }
         Page page = picker ? choices : leads;
         for (JSONObject item : page.items) leadRow(item, picker);
         footer(page, "No matching leads.", () -> loadLeads(picker, true), () -> loadLeads(picker, false));
     }
-    private void openLead(String id) {
+    private void openCompanies() {
+        rememberOffset();
+        companies.reset();
+        companyMembers.reset();
+        companyQuery = selectedCompany = error = "";
+        route = Route.COMPANIES;
+        enter();
+    }
+
+    private void loadCompanyPage(boolean more) {
+        if (!cap("leads:read") || !LeadFields.visible(fields, "company")) return;
+        Route requested = route;
+        if (requested != Route.COMPANIES && requested != Route.COMPANY_LEADS) return;
+        Page page = requested == Route.COMPANIES ? companies : companyMembers;
+        fetch(page, more, requested == Route.COMPANIES
+                        ? (cursor, result) -> api().companies(companyQuery, cursor, result)
+                        : (cursor, result) -> api().companyLeads(selectedCompany, cursor, result),
+                () -> { if (route == requested) draw(); });
+    }
+
+    private void companyDirectory() {
+        boolean directory = route == Route.COMPANIES;
+        title(directory ? "Companies" : selectedCompany);
+        if (!cap("leads:read")) { hint("Your role cannot read leads."); return; }
+        if (fields == null) {
+            hint(error.isEmpty() ? "Loading workspace fields…" : error);
+            if (!error.isEmpty()) action("Retry", false, () -> { error = ""; fetchFields(); draw(); });
+            return;
+        }
+        if (!LeadFields.visible(fields, "company")) {
+            hint("The company field is hidden in workspace settings.");
+            return;
+        }
+        Page page = directory ? companies : companyMembers;
+        if (directory) {
+            LinearLayout search = w.row();
+            EditText field = w.input(companyQuery, false);
+            field.setHint("Search by company name");
+            field.setContentDescription(field.getHint());
+            field.setFilters(new InputFilter[] {new InputFilter.LengthFilter(200)});
+            field.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            search.addView(field, w.grow());
+            Runnable submit = () -> {
+                ((InputMethodManager) activity.getSystemService(Activity.INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(field.getWindowToken(), 0);
+                companyQuery = field.getText().toString().trim();
+                companies.reset();
+                loadCompanyPage(false);
+            };
+            field.setOnEditorActionListener((v, id, event) -> {
+                if (id != EditorInfo.IME_ACTION_SEARCH) return false;
+                submit.run();
+                return true;
+            });
+            search.addView(w.button("Search", false, submit));
+            add(search, 12);
+            Set<String> keys = new HashSet<>();
+            for (JSONObject item : companies.items) {
+                String name = s(item, "name");
+                if (!name.isEmpty() && keys.add(s(item, "key"))) row(name, "", () -> {
+                    selectedCompany = name;
+                    companyMembers.reset();
+                    route = Route.COMPANY_LEADS;
+                    enter();
+                });
+            }
+        } else {
+            if (cap("leads:create")) action("Add lead", true, () -> openLeadEdit(null));
+            section("Company leads");
+            for (JSONObject item : companyMembers.items) leadRow(item, false);
+        }
+        footer(page, directory ? "No matching companies." : "No active leads for this company.",
+                () -> loadCompanyPage(true), () -> loadCompanyPage(!page.next.isEmpty()));
+    }
+
+    private void openLead(String id) { openLead(id, LeadPanel.INFO); }
+
+    private void openLead(String id, LeadPanel panel) {
         if (id.isEmpty())
             return;
         rememberOffset();
         host.action("OPEN_LEAD");
+        if (route != Route.DETAIL && !(route == Route.FORM && formReturn == Route.DETAIL)) {
+            detailReturn = switch (route) {
+                case INBOX, COMPANY_LEADS -> route;
+                default -> Route.ROOT;
+            };
+        }
         route = Route.DETAIL;
         leadId = id;
         lead = null;
         error = "";
         timeline.reset();
+        for (Page page : leadPages.values()) page.reset();
+        leadPages.clear();
+        leadPages.put(LeadPanel.ACTIVITY, timeline);
+        leadPanel = panel;
+        activityFilter = "All";
+        score = null;
+        scoreError = "";
+        scoreLoading = false;
         loadDetail();
+        fetchFields();
     }
-    private void loadDetail() {
+    private void loadDetail() { loadDetail(null); }
+
+    private void loadDetail(Route interrupted) {
         int serial = ++detailStamp;
         String id = leadId;
         detailLoading = true;
         error = "";
         draw();
-        api().lead(id,
-                result(
-                        x
-                        -> {
-                            if (serial != detailStamp)
-                                return;
-                            lead = x;
-                            detailLoading = false;
-                            if (route == Route.DETAIL) {
-                                draw();
-                                loadTimeline(false);
-                            }
-                        },
-                        ex -> {
-                            if (serial == detailStamp) {
-                                lead = null;
-                                detailLoading = false;
-                                error = message(ex);
-                                if (route == Route.DETAIL)
-                                    draw();
-                            }
-                        }));
-    }
-    private void loadTimeline(boolean more) {
-        String id = leadId;
-        fetch(timeline, more, (c, r) -> api().activities(id, c, r), () -> {
-            if (route == Route.DETAIL && id.equals(leadId))
+        api().lead(id, result(value -> {
+            if (serial != detailStamp) return;
+            lead = value;
+            detailLoading = false;
+            if (route == Route.DETAIL) {
+                if (interrupted != null) route = interrupted;
                 draw();
+                if (route == Route.DETAIL) ensureLeadPanel();
+            }
+        }, ex -> {
+            if (serial != detailStamp) return;
+            lead = null;
+            detailLoading = false;
+            error = message(ex);
+            if (accessDenied(ex.status)) {
+                resetLeadLists();
+                for (Page related : leadPages.values()) related.reset();
+                score = null;
+                discardRevokedDraft(id);
+            }
+            if (route == Route.DETAIL) draw();
+            else if (route == Route.ROOT || route == Route.COMPANY_LEADS) enter();
+        }));
+    }
+
+    private static boolean accessDenied(int status) { return status == 401 || status == 403 || status == 404; }
+
+    private void resetLeadLists() {
+        for (Page list : new Page[] {leads, choices, tasks, companies, companyMembers}) list.reset();
+    }
+
+    private void discardRevokedDraft(String id) {
+        if (draft != null && id.equals(draft.leadId)) {
+            if (draft.sourceShared) shared = "";
+            draft = null;
+        }
+        if (id.equals(s(editLead, "id"))) {
+            editLead = null;
+            leadDraft.clear();
+            customDraft = new JSONObject();
+        }
+        if (id.equals(editLink)) {
+            editTask = null;
+            editLink = taskTitle = taskNote = "";
+        }
+        String receipt = pending();
+        if (!receipt.isEmpty()) try {
+            JSONObject saved = new JSONObject(receipt);
+            if (id.equals(s(saved, "lead")) || ("updateLead".equals(s(saved, "op")) && id.equals(s(saved, "id"))))
+                writes.edit().remove(scope()).apply();
+        } catch (JSONException ignored) { /* Unrelated recovery remains available from Review. */ }
+    }
+
+    private void recheckLead(LeadPanel deniedPanel) {
+        // A related endpoint can lose access after the original record was loaded.
+        // Preserve that endpoint's error until an explicit retry, even when the parent still permits access.
+        lead = null;
+        resetLeadLists();
+        for (Map.Entry<LeadPanel, Page> group : leadPages.entrySet())
+            if (group.getKey() != deniedPanel) group.getValue().reset();
+        if (deniedPanel != LeadPanel.SCORE) { score = null; scoreError = ""; }
+        scoreLoading = false;
+        Route interrupted = null;
+        if ((route == Route.LEAD_EDIT && leadId.equals(s(editLead, "id")))
+                || (route == Route.TASK_EDIT && leadId.equals(editLink))
+                || ((route == Route.FORM || route == Route.PICK) && draft != null && leadId.equals(draft.leadId))) {
+            interrupted = route;
+            route = Route.DETAIL;
+        }
+        loadDetail(interrupted);
+    }
+
+    private void ensureLeadPanel() {
+        if (leadPanel == LeadPanel.SCORE) {
+            if (score == null && !scoreLoading && scoreError.isEmpty()) loadScore();
+        } else if (leadPanel.collection != null) {
+            Page page = leadPages.computeIfAbsent(leadPanel, ignored -> new Page());
+            if (!page.loaded && !page.loading) loadLeadPage(leadPanel, false);
+        }
+    }
+
+    private void loadLeadPage(LeadPanel panel, boolean more) {
+        String id = leadId;
+        Page page = leadPages.computeIfAbsent(panel, ignored -> new Page());
+        int stamp = detailStamp;
+        fetch(page, more, (cursor, r) -> api().leadCollection(id, panel.collection, cursor, r), () -> {
+            if (stamp != detailStamp || !id.equals(leadId)) return;
+            if (accessDenied(page.errorStatus)) {
+                page.errorStatus = 0;
+                recheckLead(panel);
+                return;
+            }
+            if (route == Route.DETAIL && panel == leadPanel) draw();
         });
+    }
+
+    private boolean canReadScore() {
+        JSONObject member = profile == null ? null : profile.optJSONObject("member");
+        JSONObject access = member == null ? null : member.optJSONObject("leadFeatureAccess");
+        return cap("leads:read") && (access == null || access.optBoolean("intelligence", true));
+    }
+
+    private void loadScore() {
+        if (!canReadScore() || scoreLoading) return;
+        int stamp = detailStamp;
+        scoreLoading = true;
+        scoreError = "";
+        api().leadScore(leadId, result(value -> {
+            if (detailStamp != stamp) return;
+            score = value;
+            scoreLoading = false;
+            if (route == Route.DETAIL && leadPanel == LeadPanel.SCORE) draw();
+        }, ex -> {
+            if (detailStamp != stamp) return;
+            scoreLoading = false;
+            score = null;
+            scoreError = message(ex);
+            if (accessDenied(ex.status) && !"INTELLIGENCE_DISABLED".equals(ex.code)) {
+                recheckLead(LeadPanel.SCORE);
+                return;
+            }
+            if (route == Route.DETAIL && leadPanel == LeadPanel.SCORE) draw();
+        }));
     }
     private static boolean callable(JSONObject l) {
         return l != null && !l.optBoolean("doNotContact") && !l.optBoolean("needsReview")
@@ -849,44 +1246,201 @@ public final class SalesUi {
                 action("Retry", false, this::loadDetail);
             return;
         }
-        title(s(lead, "name").isEmpty() ? "Unnamed lead" : s(lead, "name"));
-        hint(join(s(lead, "jobTitle"), s(lead, "company")));
-        hint(join(s(lead, "stage"), s(lead, "source")));
+        title(leadDisplayName(lead));
+        hint(join(visibleValue(lead, "jobTitle"), visibleValue(lead, "company")));
+        if (LeadFields.visible(fields, "phone")) hint(s(lead, "phone"));
+        if (fields != null) {
+            for (String key : LeadFields.strings(fields.optJSONArray("headerFields"))) {
+                if (!LeadFields.visible(fields, key) || Arrays.asList("name", "phone", "company").contains(key)) continue;
+                String value = leadFieldValue(key);
+                if (!value.isEmpty()) hint(LeadFields.label(fields, key) + " · " + value);
+            }
+        }
         if (!callable(lead))
-            hint(lead.optBoolean("doNotContact")          ? "Do not contact"
-                            : lead.optBoolean("archived") ? "Archived lead"
-                                                          : "Contact details need review");
-        if (cap("activities:write") && !lead.optBoolean("archived")) {
+            hint(lead.optBoolean("doNotContact") ? join("Do not contact", s(lead, "suppressionReason"))
+                    : lead.optBoolean("archived") ? "Archived lead" : "Contact details need review");
+
+        if (!lead.optBoolean("archived")) leadActions();
+        HorizontalScrollView strip = new HorizontalScrollView(activity);
+        LinearLayout tabs = w.row();
+        strip.setHorizontalScrollBarEnabled(false);
+        strip.addView(tabs);
+        for (LeadPanel panel : LeadPanel.values()) {
+            if (panel == LeadPanel.SCORE && !canReadScore()) continue;
+            boolean selected = panel == leadPanel;
+            Button tabButton = w.button(panel.label, selected, () -> {
+                leadPanel = panel;
+                draw();
+                ensureLeadPanel();
+            });
+            tabButton.setSelected(selected);
+            tabButton.setContentDescription("Lead " + panel.label.toLowerCase(Locale.ROOT));
+            LinearLayout.LayoutParams params = new LinearLayout.LayoutParams(Widgets.WRAP, Widgets.WRAP);
+            params.setMarginEnd(w.dp(6));
+            tabs.addView(tabButton, params);
+            if (selected) tabButton.post(() -> strip.scrollTo(
+                    tabButton.getLeft() - (strip.getWidth() - tabButton.getWidth()) / 2, 0));
+        }
+        add(strip, 16);
+        if (leadPanel == LeadPanel.INFO) { leadOverview(); return; }
+        if (leadPanel == LeadPanel.SCORE) { showLeadScore(); return; }
+
+        Page page = leadPages.computeIfAbsent(leadPanel, ignored -> new Page());
+        section(leadPanel == LeadPanel.ACTIVITY ? "Activity timeline" : leadPanel.label);
+        if (leadPanel == LeadPanel.ACTIVITY) {
+            action("Show · " + activityFilter, false, () -> {
+                String[] filters = {"All", "Comments", "Calls", "Review"};
+                new AlertDialog.Builder(activity).setTitle("Show activity").setItems(filters, (dialog, i) -> {
+                    activityFilter = filters[i];
+                    draw();
+                }).show();
+            });
+        }
+        int shown = 0;
+        for (JSONObject item : page.items) {
+            if (leadPanel == LeadPanel.ACTIVITY) {
+                String type = s(item, "type");
+                if ("Comments".equals(activityFilter) && !"note".equals(type)
+                        || "Calls".equals(activityFilter) && !"call".equals(type)) continue;
+                JSONObject reminder = item.optJSONObject("autoReminder");
+                if ("Review".equals(activityFilter) && !Arrays.asList("Pending", "Failed", "NeedsReview").contains(s(reminder, "status"))) continue;
+                String label = "call".equals(type) ? join("Call", s(item, "outcome"))
+                        : "note".equals(type) ? "Comment added" : "Lead updated";
+                String at = item.optBoolean("imported") ? "Imported" : date(s(item, "createdAt"), true);
+                row(label, join(s(item, "notes"), s(item, "disposition"), s(reminder, "status"), s(reminder, "message"), at), null);
+            } else if (leadPanel == LeadPanel.TASKS) {
+                row(s(item, "title"), join(date(s(item, "dueAt"), true), s(item, "state"),
+                        s(item.optJSONObject("responsible"), "name")), () -> taskActions(item));
+            } else if (leadPanel == LeadPanel.JOURNEY) {
+                String from = s(item, "from"), to = s(item, "to");
+                row(from.isEmpty() ? to : from + " → " + to, date(s(item, "createdAt"), true), null);
+            } else {
+                row(s(item, "name"), join(android.text.format.Formatter.formatShortFileSize(activity, item.optLong("size")),
+                        date(s(item, "createdAt"), true)), null);
+            }
+            shown++;
+        }
+        if (leadPanel == LeadPanel.JOURNEY && page.loaded && page.error.isEmpty() && !page.historyComplete)
+            hint("Earlier stage changes may be unavailable.");
+        if (shown == 0 && !page.items.isEmpty()) hint("No matching activity on these pages.");
+        footer(page, "No " + (leadPanel == LeadPanel.ACTIVITY ? "activity" : leadPanel == LeadPanel.JOURNEY ? "stage changes"
+                : leadPanel.label.toLowerCase(Locale.ROOT)) + " yet.", () -> loadLeadPage(leadPanel, true),
+                () -> loadLeadPage(leadPanel, false));
+    }
+
+    private void leadActions() {
+        LinearLayout actions = w.row();
+        LinkedHashMap<String, Runnable> more = new LinkedHashMap<>();
+        if (cap("activities:write")) {
+            actions.addView(w.button("Add comment", true, () -> launchDraft(new Draft("note"), leadId, Route.DETAIL)), w.grow());
             if (callable(lead)) {
-                action("Log call", true, () -> {
-                    host.action("LOG_CALL");
-                    launchDraft(new Draft("call"), leadId, Route.DETAIL);
-                });
-                String phone = s(lead, "phone");
+                more.put("Log call", () -> { host.action("LOG_CALL"); launchDraft(new Draft("call"), leadId, Route.DETAIL); });
+                String phone = visibleValue(lead, "phone");
                 if (!phone.isEmpty()) {
-                    action("Call lead", false, () -> {
-                        host.action("DIAL");
-                        host.dial(phone, leadId);
-                    });
-                    if (host.enterpriseCalls())
-                        action("Import call details", false, () -> host.importCall(leadId, phone));
+                    more.put("Call lead", () -> { host.action("DIAL"); host.dial(phone, leadId); });
+                    if (host.enterpriseCalls()) more.put("Import call details", () -> host.importCall(leadId, phone));
                 }
             }
-            action("Add comment", false, () -> launchDraft(new Draft("note"), leadId, Route.DETAIL));
         }
-        if (cap("leads:edit") && !lead.optBoolean("archived"))
-            action("Edit lead", false, () -> openLeadEdit(lead));
-        if (cap("tasks:write") && !lead.optBoolean("archived"))
-            action("Schedule task", false, () -> openTaskEdit(leadId));
-        section("Activity timeline");
-        for (JSONObject a : timeline.items) {
-            String type = s(a, "type"),
-                   label = "call".equals(type) ? join("Call", s(a, "outcome"))
-                    : "note".equals(type)      ? "Comment added"
-                                                 : "Lead updated";
-            row(label, join(s(a, "notes"), date(s(a, "createdAt"), true)), null);
+        if (cap("leads:edit")) more.put("Edit lead", () -> openLeadEdit(lead));
+        if (cap("tasks:write")) more.put("Schedule task", () -> openTaskEdit(leadId));
+        if (!more.isEmpty()) {
+            String[] labels = more.keySet().toArray(new String[0]);
+            LinearLayout.LayoutParams params = w.grow();
+            if (actions.getChildCount() > 0) params.setMarginStart(w.dp(8));
+            actions.addView(w.button("Lead actions", false, () -> new AlertDialog.Builder(activity)
+                    .setTitle("Lead actions").setItems(labels, (dialog, index) -> more.get(labels[index]).run()).show()), params);
         }
-        footer(timeline, "No activity yet.", () -> loadTimeline(true), () -> loadTimeline(false));
+        if (actions.getChildCount() > 0) add(actions, 12);
+    }
+
+    private String leadDisplayName(JSONObject record) {
+        String name = visibleValue(record, "name");
+        return name.isEmpty() ? "Lead" : name;
+    }
+
+    private String leadFieldValue(String key) {
+        String value = LeadFields.value(lead, key);
+        if (!"assignedToUid".equals(key)) return value;
+        if (value.isEmpty()) return "Unassigned";
+        JSONObject identity = profile.optJSONObject("identity");
+        if (value.equals(s(identity, "uid"))) {
+            String name = s(identity, "name");
+            return name.isEmpty() ? "You" : name;
+        }
+        return "Assigned member";
+    }
+
+    private String visibleValue(JSONObject record, String key) {
+        return LeadFields.visible(fields, key) ? s(record, key) : "";
+    }
+
+    private void leadOverview() {
+        if (fields == null) {
+            hint(fieldsLoading ? "Loading workspace fields…" : error);
+            if (!fieldsLoading) action("Retry workspace fields", false, () -> { fetchFields(); draw(); });
+            return;
+        }
+        for (List<String> group : Arrays.asList(LeadFields.CONTACT, LeadFields.ENQUIRY)) {
+            boolean started = false;
+            for (String key : LeadFields.ordered(fields, group)) {
+                if (!LeadFields.visible(fields, key)) continue;
+                String value = leadFieldValue(key);
+                if (value.isEmpty()) continue;
+                if (!started) { section(group == LeadFields.CONTACT ? "Contact" : "Enquiry"); started = true; }
+                if (key.endsWith("At")) value = date(value, true);
+                row(LeadFields.label(fields, key), value, null);
+            }
+        }
+        boolean started = false;
+        List<JSONObject> custom = LeadFields.custom(fields);
+        Map<String, JSONObject> definitions = new LinkedHashMap<>();
+        for (JSONObject field : custom) definitions.put(s(field, "id"), field);
+        for (String key : LeadFields.ordered(fields, new ArrayList<>(definitions.keySet()))) {
+            String value = LeadFields.value(lead, key);
+            if (value.isEmpty() || !LeadFields.visible(fields, key)) continue;
+            if (!started) { section("Additional information"); started = true; }
+            JSONObject field = definitions.get(key);
+            row(s(field, "label") + (field.optBoolean("deleted") ? " (retired)" : ""), value, null);
+        }
+    }
+
+    private void showLeadScore() {
+        section("Lead score");
+        if (!scoreError.isEmpty()) {
+            hint(scoreError);
+            action("Retry score", false, () -> { loadScore(); draw(); });
+            return;
+        }
+        if (score == null) { hint("Loading score…"); return; }
+        String status = s(score, "status");
+        if (score.isNull("score") || "Disabled".equals(status)) hint("Disabled".equals(status) ? "Scoring disabled" : join("Unscored", status));
+        else row(score.optString("score") + " / 100", join(s(score, "band"), status), null);
+        if (!"Ready".equals(status)) return;
+        if (score.optBoolean("hasRisk")) hint("Reported risk");
+        if (!score.isNull("score") && score.has("fit") && score.has("intent") && score.has("penalty"))
+            hint(join("Fit " + score.optInt("fit"), "Intent " + score.optInt("intent"), "Risk penalty " + score.optInt("penalty")));
+        if (score.has("totalFactors"))
+            hint(score.optInt("knownFactors") + " of " + score.optInt("totalFactors") + " factors have reported evidence.");
+        if (!s(score, "scoredAt").isEmpty()) hint(date(s(score, "scoredAt"), true));
+        JSONArray factors = score.optJSONArray("factors");
+        if (factors == null) return;
+        for (int i = 0; i < factors.length(); i++) {
+            JSONObject factor = factors.optJSONObject(i);
+            if (factor == null) continue;
+            String state = switch (s(factor, "state")) {
+                case "present" -> "Reported match"; case "not_met" -> "Reported as not met";
+                case "conflict" -> "Conflicting evidence"; default -> "Not recorded";
+            };
+            JSONArray evidence = factor.optJSONArray("evidence");
+            List<String> notes = new ArrayList<>();
+            notes.add(state);
+            if (evidence != null) for (int j = 0; j < evidence.length(); j++) {
+                String quote = s(evidence.optJSONObject(j), "quote");
+                if (!quote.isEmpty()) notes.add(quote);
+            }
+            row(s(factor, "label"), String.join("\n", notes), null);
+        }
     }
     private void review() {
         title("Review activity");
@@ -954,16 +1508,22 @@ public final class SalesUi {
                 -> {
                     fields = x;
                     fieldsLoading = false;
-                    if (route == Route.FORM || route == Route.LEAD_EDIT)
+                    if (route == Route.COMPANIES || route == Route.COMPANY_LEADS) { enter(); return; }
+                    if (route == Route.FORM || route == Route.LEAD_EDIT || route == Route.DETAIL || route == Route.ROOT || route == Route.PICK)
                         draw();
                 },
                 ex -> {
                     fieldsLoading = false;
+                    if (route == Route.COMPANIES || route == Route.COMPANY_LEADS) {
+                        error = message(ex);
+                        draw();
+                        return;
+                    }
                     if (draft != null)
                         draft.message = message(ex);
-                    if (route == Route.LEAD_EDIT)
+                    if (route == Route.LEAD_EDIT || route == Route.DETAIL)
                         error = message(ex);
-                    if (route == Route.FORM || route == Route.LEAD_EDIT)
+                    if (route == Route.FORM || route == Route.LEAD_EDIT || route == Route.DETAIL || route == Route.ROOT || route == Route.PICK)
                         draw();
                 }));
     }
@@ -984,7 +1544,7 @@ public final class SalesUi {
                                 return;
                             }
                             d.leadId = id;
-                            d.leadName = s(l, "name");
+                            d.leadName = leadDisplayName(l);
                             d.version = l.optInt("version");
                             d.message =
                                     d.stale ? "Lead refreshed. Review your edits, then save again." : "";
@@ -1037,7 +1597,7 @@ public final class SalesUi {
             return;
         }
         if (!d.leadId.isEmpty())
-            row("Lead", d.leadName, null);
+            row("Lead", LeadFields.visible(fields, "name") ? d.leadName : "", null);
         action("Choose lead", false, () -> {
             route = Route.PICK;
             find = "";
@@ -1184,7 +1744,7 @@ public final class SalesUi {
                             leads.reset();
                             tasks.reset();
                             toast("Saved to lead timeline");
-                            openLead(d.leadId);
+                            openLead(d.leadId, LeadPanel.ACTIVITY);
                         },
                         ex -> {
                             busy = false;
@@ -1226,7 +1786,8 @@ public final class SalesUi {
                 offsets[3] = 0;
                 draw();
             });
-            filters.addView(b, w.grow());
+            // Include the intrinsic label width so the longer status name can grow at large font scales.
+            filters.addView(b, new LinearLayout.LayoutParams(Widgets.WRAP, Widgets.WRAP, 1));
         }
         add(filters, 12);
         int count = 0;
@@ -1237,22 +1798,27 @@ public final class SalesUi {
             JSONObject person = t.optJSONObject("lead");
             row(s(t, "title"),
                     join(date(s(t, "dueAt"), true),
-                            person == null ? "Private reminder" : s(person, "name")),
+                            person == null ? "Private reminder" : leadDisplayName(person)),
                     () -> taskActions(t));
         }
         if (count == 0 && tasks.loaded && !tasks.items.isEmpty())
             hint(taskCompleted ? "No completed tasks on this page." : "No open tasks on this page.");
         footer(tasks, "No tasks to show.", () -> loadTasks(true), () -> loadTasks(false));
     }
+    private boolean ownTask(JSONObject task) {
+        return task.has("canEditOwn") ? task.optBoolean("canEditOwn")
+                : !s(task, "recipientUid").isEmpty() && s(task, "recipientUid").equals(s(profile.optJSONObject("identity"), "uid"));
+    }
+
     private void taskActions(JSONObject t) {
-        boolean own = t.optBoolean("canEditOwn"),
+        boolean own = ownTask(t),
                 manage = own ? cap("tasks:write") : t.optBoolean("canManage") && cap("leads:edit");
         boolean completed = "Completed".equals(s(t, "state"));
         AlertDialog.Builder dialog = new AlertDialog.Builder(activity)
                                              .setTitle(s(t, "title"))
                                              .setMessage(join(date(s(t, "dueAt"), true), s(t, "state")))
                                              .setNegativeButton("Close", null);
-        if (manage)
+        if (manage && ("Pending".equals(s(t, "state")) || completed))
             dialog.setPositiveButton(completed ? "Reopen task" : "Complete task", (d, b) -> {
                 host.action("OPEN_EDIT_TASK");
                 editTask = t;
@@ -1271,96 +1837,173 @@ public final class SalesUi {
 
     private Route editorHome = Route.ROOT;
     private JSONObject editLead, editTask;
-    private String editName = "", editCompany = "", editPhone = "", editLink = "", taskTitle = "",
-                   taskNote = "";
+    private String editLink = "", taskTitle = "", taskNote = "";
     private LocalDateTime editDue;
     private LocalDate enquiryDate;
     private JSONObject customDraft = new JSONObject();
+    private final Map<String, String> leadDraft = new HashMap<>();
+    private boolean expandedLeadForm;
+    private static final List<String> MAIN_FIELDS = Arrays.asList("name", "phone", "company", "source", "enquiryDate");
+    private static final List<String> EXTRA_FIELDS = Arrays.asList("email", "jobTitle", "countryCode", "website",
+            "location", "zone", "legacyStatus", "stage", "initialDiscussion");
+
     private void openLeadEdit(JSONObject l) {
         host.action(l == null ? "OPEN_CREATE_LEAD" : "OPEN_EDIT_LEAD");
         rememberOffset();
         editorHome = route;
         editLead = l;
-        enquiryDate = LocalDate.now();
-        customDraft = new JSONObject();
-        editName = s(l, "name");
-        editCompany = s(l, "company");
-        editPhone = s(l, "phone");
+        leadDraft.clear();
+        for (List<String> group : Arrays.asList(MAIN_FIELDS, EXTRA_FIELDS))
+            for (String key : group) leadDraft.put(key, s(l, key));
+        if (l == null) {
+            leadDraft.put("stage", "New");
+            if (route == Route.COMPANY_LEADS && LeadFields.visible(fields, "company"))
+                leadDraft.put("company", selectedCompany);
+        }
+        enquiryDate = l == null ? LocalDate.now() : parseDate(s(l, "enquiryDate"));
+        customDraft = obj();
+        JSONObject saved = l == null ? null : l.optJSONObject("customFields");
+        if (saved != null) for (Iterator<String> keys = saved.keys(); keys.hasNext();) {
+            String key = keys.next();
+            put(customDraft, key, saved.opt(key));
+        }
+        expandedLeadForm = false;
         route = Route.LEAD_EDIT;
         error = "";
-        if (l == null)
-            fetchFields();
+        fetchFields();
         draw();
     }
+
+    private LocalDate parseDate(String text) {
+        try { return text.isEmpty() ? null : LocalDate.parse(text); }
+        catch (DateTimeException ignored) { return null; }
+    }
+
     private void leadEdit() {
         title(editLead == null ? "Add lead" : "Edit lead");
         hint(error);
-        input("Name", editName, false, 200, v -> editName = v);
-        input("Company", editCompany, false, 200, v -> editCompany = v);
-        EditText phone = input("Phone", editPhone, false, 40, v -> editPhone = v);
-        phone.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
-        if (editLead == null) {
-            dateButton("Enquiry date", enquiryDate, selected -> enquiryDate = selected);
-            if (fields == null) {
-                if (fieldsLoading) {
-                    hint("Loading workspace fields…");
-                } else {
-                    action("Retry workspace fields", false, () -> { error = ""; fetchFields(); draw(); });
-                }
-                return;
-            }
-            for (JSONObject field : requiredLeadFields())
-                showRequiredField(field);
+        if (fields == null) {
+            if (fieldsLoading) hint("Loading workspace fields…");
+            else action("Retry workspace fields", false, () -> { error = ""; fetchFields(); draw(); });
+            return;
         }
-        action("Save lead", true, () -> {
-            if (editLead != null) {
-                if (editName.trim().isEmpty()) {
-                    toast("Enter a lead name.");
-                    return;
-                }
-                JSONObject patch = obj("name", editName.trim(), "company", editCompany.trim(),
-                        "phone", editPhone.trim(), "expectedVersion", editLead.optInt("version"));
-                submitRecord("updateLead", s(editLead, "id"), "", patch);
-                return;
-            }
-            try {
-                JSONObject body = LeadCreateInput.build(editName, editCompany, editPhone,
-                        enquiryDate, customFieldValues());
-                submitRecord("createLead", "", "", body);
-            } catch (ApiError validation) {
-                toast(message(validation));
-            }
-        });
+        for (String key : LeadFields.ordered(fields, MAIN_FIELDS)) showStandardLeadField(key);
+        for (JSONObject field : editableCustomFields())
+            if (field.optBoolean("required")) showCustomField(field);
+        action(expandedLeadForm ? "Fewer fields" : "More fields", false, () -> { expandedLeadForm = !expandedLeadForm; draw(); });
+        if (expandedLeadForm) {
+            for (String key : LeadFields.ordered(fields, EXTRA_FIELDS)) showStandardLeadField(key);
+            for (JSONObject field : editableCustomFields())
+                if (!field.optBoolean("required")) showCustomField(field);
+        }
+        action("Save lead", true, this::saveLeadForm);
     }
 
-    private List<JSONObject> requiredLeadFields() {
-        List<JSONObject> required = new ArrayList<>();
-        JSONArray definitions = fields.optJSONArray("customFields");
-        if (definitions == null) return required;
-        for (int i = 0; i < definitions.length(); i++) {
-            JSONObject field = definitions.optJSONObject(i);
-            if (field != null && field.optBoolean("required") && !field.optBoolean("deleted"))
-                required.add(field);
+    private List<String> choicesFor(String key) {
+        JSONObject values = fields == null ? null : fields.optJSONObject("values");
+        return LeadFields.strings(values == null ? null : values.optJSONArray(key));
+    }
+
+    private String formValue(String key) {
+        String value = leadDraft.getOrDefault(key, "");
+        if ("countryCode".equals(key) && editLead == null && value.isEmpty()) {
+            List<String> codes = choicesFor(key);
+            if (!codes.isEmpty()) return codes.get(0);
         }
-        return required;
+        return value;
+    }
+
+    private void showStandardLeadField(String key) {
+        if (!LeadFields.visible(fields, key) && !("phone".equals(key) && editLead == null)
+                && !("stage".equals(key) && editLead != null)) return;
+        String label = LeadFields.label(fields, key), value = formValue(key);
+        if ("enquiryDate".equals(key)) {
+            dateButton(label, enquiryDate, selected -> enquiryDate = selected);
+        } else if (Arrays.asList("source", "countryCode", "stage").contains(key) && !choicesFor(key).isEmpty()) {
+            List<String> options = new ArrayList<>(choicesFor(key));
+            if (!value.isEmpty() && !options.contains(value)) options.add(0, value);
+            action(label + " · " + (value.isEmpty() ? "Choose" : value), false, () ->
+                new AlertDialog.Builder(activity).setTitle(label).setItems(options.toArray(new String[0]), (dlg, i) -> {
+                    leadDraft.put(key, options.get(i)); draw();
+                }).show());
+        } else {
+            boolean longText = "initialDiscussion".equals(key);
+            int limit = switch (key) { case "phone" -> 40; case "website" -> 300; case "email" -> 254; default -> longText ? 4000 : 200; };
+            EditText editor = input(label, value, longText, limit, text -> leadDraft.put(key, text));
+            if ("email".equals(key)) editor.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS);
+            if ("phone".equals(key)) editor.setInputType(android.text.InputType.TYPE_CLASS_PHONE);
+        }
+    }
+
+    private void saveLeadForm() {
+        try {
+            boolean create = editLead == null;
+            String email = formValue("email").trim(), phone = formValue("phone").trim();
+            if (create && LeadFields.visible(fields, "source") && !choicesFor("source").isEmpty() && formValue("source").isEmpty())
+                throw new ApiError(400, "SOURCE", "Choose " + LeadFields.label(fields, "source") + ".");
+            if (!email.isEmpty() && !email.equals(s(editLead, "email")) && !android.util.Patterns.EMAIL_ADDRESS.matcher(email).matches())
+                throw new ApiError(400, "EMAIL", "Enter a valid email address.");
+            if (!create && !phone.isEmpty() && !phone.equals(s(editLead, "phone")) && !LeadCreateInput.validPhone(phone))
+                throw new ApiError(400, "PHONE", "Enter a phone number with 7 to 15 digits.");
+            if (!create && !editLead.optBoolean("needsReview") && (phone.isEmpty() && email.isEmpty() || enquiryDate == null))
+                throw new ApiError(400, "CONTACT", "Enter a phone number or email and choose the enquiry date.");
+            JSONObject changes = new JSONObject();
+            for (String key : leadDraft.keySet()) {
+                if ("enquiryDate".equals(key)) continue;
+                String value = formValue(key).trim();
+                if (create ? !value.isEmpty() : !value.equals(s(editLead, key))) put(changes, key, value);
+            }
+            String newDate = enquiryDate == null ? "" : enquiryDate.toString();
+            if (create || !newDate.equals(s(editLead, "enquiryDate"))) put(changes, "enquiryDate", newDate);
+            JSONObject custom = customFieldValues();
+            if (custom.length() > 0) put(changes, "customFields", custom);
+            if (create) {
+                LeadCreateInput.validate(changes);
+                submitRecord("createLead", "", "", changes);
+            } else {
+                if (changes.length() == 0) { route = editorHome; draw(); return; }
+                put(changes, "expectedVersion", editLead.optInt("version"));
+                submitRecord("updateLead", s(editLead, "id"), "", changes);
+            }
+        } catch (ApiError validation) { toast(message(validation)); }
+    }
+
+    private List<JSONObject> editableCustomFields() {
+        List<JSONObject> out = new ArrayList<>();
+        for (JSONObject field : LeadFields.custom(fields))
+            if (!field.optBoolean("deleted") && LeadFields.visible(fields, s(field, "id"))) out.add(field);
+        List<String> order = LeadFields.strings(fields.optJSONArray("fieldOrder"));
+        out.sort(Comparator.comparingInt(field -> { int pos = order.indexOf(s(field, "id")); return pos < 0 ? Integer.MAX_VALUE : pos; }));
+        return out;
     }
 
     private void dateButton(String label, LocalDate selected, Consumer<LocalDate> update) {
+        dateButton(label, selected, update, false);
+    }
+
+    private void dateButton(String label, LocalDate selected, Consumer<LocalDate> update, boolean allowClear) {
         LocalDate initial = selected == null ? LocalDate.now() : selected;
         String date = selected == null ? "Choose date" : selected.format(
                 DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM));
-        action(label + " · " + date, false, () -> new DatePickerDialog(activity, (view, year, month, day) -> {
-            update.accept(LocalDate.of(year, month + 1, day));
-            draw();
-        }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth()).show());
+        action(label + " · " + date, false, () -> {
+            DatePickerDialog picker = new DatePickerDialog(activity, (view, year, month, day) -> {
+                update.accept(LocalDate.of(year, month + 1, day));
+                draw();
+            }, initial.getYear(), initial.getMonthValue() - 1, initial.getDayOfMonth());
+            if (allowClear && selected != null) picker.setButton(DatePickerDialog.BUTTON_NEUTRAL, "Clear", (dialog, which) -> {
+                update.accept(null);
+                draw();
+            });
+            picker.show();
+        });
     }
 
-    private void showRequiredField(JSONObject field) {
+    private void showCustomField(JSONObject field) {
         String id = s(field, "id"), label = s(field, "label"), type = s(field, "type");
         String value = s(customDraft, id);
         switch (type) {
-            case "date" -> dateButton(label, value.isEmpty() ? null : LocalDate.parse(value),
-                    date -> put(customDraft, id, date.toString()));
+            case "date" -> dateButton(label, parseDate(value),
+                    date -> put(customDraft, id, date == null ? JSONObject.NULL : date.toString()), !field.optBoolean("required"));
             case "checkbox" -> {
                 CheckBox box = new CheckBox(activity);
                 box.setText(label);
@@ -1398,6 +2041,8 @@ public final class SalesUi {
                                 });
                     } else {
                         builder.setItems(items, (dialog, which) -> { put(customDraft, id, items[which]); draw(); });
+                        if (!field.optBoolean("required") && !value.isEmpty())
+                            builder.setNeutralButton("Clear", (dialog, which) -> { put(customDraft, id, JSONObject.NULL); draw(); });
                     }
                     builder.setNegativeButton("Cancel", null).show();
                 });
@@ -1415,13 +2060,24 @@ public final class SalesUi {
 
     private JSONObject customFieldValues() throws ApiError {
         JSONObject values = new JSONObject();
-        for (JSONObject field : requiredLeadFields()) {
+        for (JSONObject field : editableCustomFields()) {
             String id = s(field, "id"), label = s(field, "label"), type = s(field, "type");
             Object value = customDraft.opt(id);
             if (value instanceof String) value = ((String) value).trim();
-            if (value == null || "".equals(value) || Boolean.FALSE.equals(value)
-                    || (value instanceof JSONArray && ((JSONArray) value).length() == 0))
+            JSONObject previous = editLead == null ? null : editLead.optJSONObject("customFields");
+            Object prior = previous == null ? null : previous.opt(id);
+            boolean empty = value == null || value == JSONObject.NULL || "".equals(value)
+                    || (value instanceof JSONArray array && array.length() == 0);
+            if (field.optBoolean("required") && (empty || Boolean.FALSE.equals(value))) {
                 throw new ApiError(400, "CUSTOM_FIELD_REQUIRED", label + " is required.");
+            }
+            if (Objects.equals(value, prior) || (!empty && prior != null && value.toString().equals(prior.toString()))) {
+                continue;
+            }
+            if (empty) {
+                if (prior != null && prior != JSONObject.NULL) put(values, id, JSONObject.NULL);
+                continue;
+            }
             if (value instanceof JSONArray && ((JSONArray) value).length() > 30)
                 throw new ApiError(400, "CUSTOM_FIELD", "Choose up to 30 options for " + label + ".");
             if ("phone".equals(type) && !LeadCreateInput.validPhone(value.toString()))
@@ -1479,6 +2135,8 @@ public final class SalesUi {
             hint(s(editTask, "title"));
             input("Update comment", taskNote, true, 500, v -> taskNote = v);
         }
+        if ((create || reopen) && !displayZone().equals(ZoneId.systemDefault()))
+            hint("Enter the due time in " + ZoneId.systemDefault().getId() + ".");
         if (create || reopen)
             action("Due "
                             + editDue.format(DateTimeFormatter.ofPattern(
@@ -1512,7 +2170,7 @@ public final class SalesUi {
                         put(body, "timezone", ZoneId.systemDefault().getId());
                     }
                     submitRecord(create                                 ? "createTask"
-                                    : editTask.optBoolean("canEditOwn") ? "updateTask"
+                                    : ownTask(editTask) ? "updateTask"
                                                                         : "sharedTask",
                             s(editTask, "id"), editLink, body);
                 });
@@ -1564,6 +2222,8 @@ public final class SalesUi {
     private void sendRecord(JSONObject receipt) {
         if (busy)
             return;
+        boolean fromCompany = route == Route.LEAD_EDIT && (editorHome == Route.COMPANY_LEADS
+                || (editorHome == Route.DETAIL && detailReturn == Route.COMPANY_LEADS));
         busy = true;
         tab = 2;
         route = Route.ROOT;
@@ -1586,6 +2246,9 @@ public final class SalesUi {
                     toast("Saved");
                     error = "";
                     if (op.endsWith("Lead")) {
+                        companies.reset();
+                        companyMembers.reset();
+                        if (fromCompany) route = Route.COMPANY_LEADS;
                         tab = 1;
                         openLead(s(value, "id").isEmpty() ? id : s(value, "id"));
                     } else {
@@ -1607,9 +2270,10 @@ public final class SalesUi {
                                 openLead(id);
                             else {
                                 editLead = null;
-                                editName = s(body, "name");
-                                editCompany = s(body, "company");
-                                editPhone = s(body, "phone");
+                                leadDraft.clear();
+                                for (List<String> group : Arrays.asList(MAIN_FIELDS, EXTRA_FIELDS))
+                                    for (String field : group) leadDraft.put(field, s(body, field));
+                                if (formValue("stage").isEmpty()) leadDraft.put("stage", "New");
                                 enquiryDate = body.has("enquiryDate")
                                         ? LocalDate.parse(s(body, "enquiryDate")) : LocalDate.now();
                                 JSONObject previous = body.optJSONObject("customFields");

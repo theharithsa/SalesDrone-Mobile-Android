@@ -183,8 +183,19 @@ public final class Telemetry {
     }
 
     enum Operation {
+        NOTIFICATIONS("GET", "/notifications", "notifications.list"),
+        NOTIFICATION_READ("PATCH", "/notifications/:id", "notification.update"),
+        TASK("GET", "/tasks/:id", "task.read"),
+        COMPANIES("GET", "/companies", "companies.list"),
         SESSION("GET", "/me", "session.read"), SEARCH("GET", "/leads", "leads.list"),
+        PREFERENCES("PATCH", "/me", "preferences.update"),
+        EMAIL_PREFERENCES("GET", "/email/preferences", "email.preferences.read"),
+        UPDATE_EMAIL_PREFERENCES("PATCH", "/email/preferences", "email.preferences.update"),
+        POLICY("GET", "/workspace-settings", "workspace.policy.read"),
+        UPDATE_POLICY("PATCH", "/workspace-settings", "workspace.policy.update"),
         LEAD("GET", "/leads/:id", "lead.read"), HISTORY("GET", "/leads/:id/activities", "lead.history"),
+        SCORE("GET", "/leads/:id/score", "lead.score"), LEAD_TASKS("GET", "/leads/:id/tasks", "lead.tasks"), JOURNEY("GET", "/leads/:id/journey", "lead.journey"),
+        FILES("GET", "/leads/:id/attachments", "lead.files"),
         ADD_ACTIVITY("POST", "/leads/:id/activities", "lead.activity.add"),
         CREATE_LEAD("POST", "/leads", "lead.create"), EDIT_LEAD("PATCH", "/leads/:id", "lead.update"),
         CREATE_TASK("POST", "/tasks", "task.create"),

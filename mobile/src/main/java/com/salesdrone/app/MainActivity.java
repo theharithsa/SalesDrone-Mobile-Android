@@ -2,6 +2,7 @@ package com.salesdrone.app;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import androidx.core.splashscreen.SplashScreen;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -42,6 +43,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
 
     @Override
     protected void onCreate(Bundle saved) {
+        SplashScreen.installSplashScreen(this);
         super.onCreate(saved);
         mode = getSharedPreferences("workspace-mode", MODE_PRIVATE);
         live = ((SalesDroneApplication) getApplication()).liveSession();
@@ -81,6 +83,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     }
     @Override
     public void appearance(boolean useDark) {
+        if (dark != useDark) setTheme(useDark ? R.style.SalesDroneDarkTheme : R.style.SalesDroneTheme);
         dark = useDark;
         int surface = useDark ? Color.rgb(18, 27, 39) : Color.rgb(246, 245, 240);
         if (frame != null)
@@ -138,7 +141,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override
     public void restore(Result<JSONObject> result) {
         if (isDemo())
-            result.success(DemoWorkspace.profile());
+            result.success(sample.profile());
         else
             live.restore(identifiedResult(result));
     }
@@ -149,7 +152,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         mode.edit().putBoolean("demo", true).apply();
         identifyCurrentUser();
         ProductAnalytics.event(ProductAnalytics.Event.DEMO_STARTED, true);
-        result.success(DemoWorkspace.profile());
+        result.success(sample.profile());
     }
     @Override
     public void signIn(Result<JSONObject> result) {

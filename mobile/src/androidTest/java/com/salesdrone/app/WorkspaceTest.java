@@ -3,6 +3,8 @@ package com.salesdrone.app;
 import static org.junit.Assert.*;
 
 import android.content.Context;
+import com.salesdrone.app.data.WorkspaceApi.LeadCollection;
+import org.json.JSONArray;
 import android.content.SharedPreferences;
 import androidx.test.platform.app.InstrumentationRegistry;
 import com.salesdrone.app.data.ApiError;
@@ -11,6 +13,7 @@ import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import org.json.JSONObject;
+import com.salesdrone.app.data.WorkspaceApi.SettingsResource;
 import org.junit.Test;
 
 public class WorkspaceTest {
@@ -35,6 +38,58 @@ public class WorkspaceTest {
         if (failure[0] != null)
             throw failure[0];
         return response[0];
+    }
+
+    @Test public void scopedLeadDetailsRetainFieldsAndOmitPrivateTasks() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String file = "qa-lead-details-" + UUID.randomUUID();
+        try {
+            DemoWorkspace workspace = new DemoWorkspace(context, context.getSharedPreferences(file, Context.MODE_PRIVATE));
+            JSONObject lead = request(r -> workspace.lead("anika", r));
+            assertEquals("anika@northline.example", lead.getString("email"));
+            assertEquals(2, lead.getJSONObject("customFields").getJSONArray("cf_channels").length());
+            JSONObject patch = new JSONObject().put("expectedVersion", lead.getInt("version"))
+                    .put("stage", "Won").put("zone", "West")
+                    .put("customFields", new JSONObject().put("cf_rollout", "Four studios"));
+            JSONObject saved = request(r -> workspace.updateLead("anika", patch, UUID.randomUUID().toString(), r));
+            assertEquals("West", saved.getString("zone"));
+            assertEquals(2, saved.getJSONObject("customFields").getJSONArray("cf_channels").length());
+            JSONObject journey = request(r -> workspace.leadCollection("anika", LeadCollection.JOURNEY, null, r));
+            assertTrue(journey.getBoolean("historyComplete"));
+            assertEquals("Qualified", journey.getJSONArray("items").getJSONObject(0).getString("from"));
+            assertEquals("Won", journey.getJSONArray("items").getJSONObject(0).getString("to"));
+            JSONArray tasks = request(r -> workspace.leadCollection("anika", LeadCollection.TASKS, null, r)).getJSONArray("items");
+            assertEquals(1, tasks.length());
+            assertEquals("anika", tasks.getJSONObject(0).getString("leadId"));
+            assertEquals(1, request(r -> workspace.leads("all", "Four studios", null, r)).getJSONArray("items").length());
+            assertTrue(request(r -> workspace.leadScore("anika", r)).getJSONArray("factors").length() > 0);
+        } finally { context.deleteSharedPreferences(file); }
+    }
+
+    @Test public void directoryGroupsActiveCompaniesAndPagesOnlyExactMembers() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String file = "qa-companies-" + UUID.randomUUID();
+        SharedPreferences storage = context.getSharedPreferences(file, Context.MODE_PRIVATE);
+        try {
+            org.json.JSONArray leads = new org.json.JSONArray();
+            for (int i = 0; i < 26; i++)
+                leads.put(new JSONObject().put("name", "Member " + i).put("company", i == 0 ? " ACME " : "Acme"));
+            leads.put(new JSONObject().put("name", "Different firm").put("company", "Acme North"));
+            leads.put(new JSONObject().put("name", "Historical").put("company", "Acme Old").put("archived", true));
+            assertTrue(storage.edit().putString("records", new JSONObject().put("leads", leads).toString()).commit());
+            DemoWorkspace workspace = new DemoWorkspace(context, storage);
+            org.json.JSONArray names = request(r -> workspace.companies("aC", "", r)).getJSONArray("items");
+            assertEquals(2, names.length());
+            assertEquals("acme", names.getJSONObject(0).getString("key"));
+            assertEquals("acme north", names.getJSONObject(1).getString("key"));
+            JSONObject first = request(r -> workspace.companyLeads("acme", "", r));
+            assertEquals(25, first.getJSONArray("items").length());
+            JSONObject last = request(r -> workspace.companyLeads("acme", first.optString("nextCursor"), r));
+            assertEquals(1, last.getJSONArray("items").length());
+            assertTrue(last.isNull("nextCursor"));
+        } finally {
+            context.deleteSharedPreferences(file);
+        }
     }
 
     @Test
@@ -101,6 +156,28 @@ public class WorkspaceTest {
             body.put("enquiryDate", "2026-12-11");
             JSONObject saved = request(r -> workspace.createLead(body, UUID.randomUUID().toString(), r));
             assertEquals("2026-12-11", saved.getString("enquiryDate"));
+        } finally { context.deleteSharedPreferences(file); }
+    }
+
+    @Test public void demoPreferencesPersistWithoutLiveWorkspaceAccess() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String file = "qa-settings-" + UUID.randomUUID();
+        SharedPreferences storage = context.getSharedPreferences(file, Context.MODE_PRIVATE);
+        try {
+            DemoWorkspace workspace = new DemoWorkspace(context, storage);
+            SettingsResource personal = SettingsResource.PREFERENCES;
+            JSONObject theme = new JSONObject().put("appearance", "dark").put("timezone", "Pacific/Auckland");
+            request(r -> workspace.updateSettings(personal, theme, r));
+            JSONObject reminders = new JSONObject().put("moveWeekends", true);
+            request(r -> workspace.updateSettings(personal, reminders, r));
+            JSONObject restored = new DemoWorkspace(context, storage).profile().getJSONObject("preferences");
+            assertEquals("dark", restored.getString("appearance"));
+            assertEquals("Pacific/Auckland", restored.getString("timezone"));
+            assertTrue(restored.getBoolean("moveWeekends"));
+            try {
+                request(r -> workspace.updateSettings(SettingsResource.POLICY, new JSONObject(), r));
+                fail("Demo must not expose live admin settings");
+            } catch (ApiError error) { assertEquals(403, error.status); }
         } finally { context.deleteSharedPreferences(file); }
     }
 

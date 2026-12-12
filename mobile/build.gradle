@@ -20,8 +20,8 @@ android {
         minSdk 29
         targetSdk 37
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
-        versionCode 3
-        versionName '1.0.2'
+        versionCode 4
+        versionName '1.1.0'
         buildConfigField 'boolean', 'ENTERPRISE_CALLS', 'false'
     }
     buildFeatures { buildConfig true }
@@ -42,6 +42,8 @@ apply from: 'telemetry.gradle'
 dependencies {
     androidTestImplementation 'androidx.test:runner:1.7.0'
     androidTestImplementation 'androidx.test.uiautomator:uiautomator:2.3.0'
+    implementation 'com.google.android.material:material:1.14.0'
+    implementation 'androidx.core:core-splashscreen:1.2.0'
     implementation platform('com.google.firebase:firebase-bom:35.3.0')
     implementation 'com.google.firebase:firebase-analytics'
     implementation 'com.google.firebase:firebase-auth'
