@@ -451,6 +451,9 @@ final class WorkspaceAdmin {
                                     var dialog =
                                             new AlertDialog.Builder(screen.host)
                                                     .setTitle("Save your token now")
+                                                    .setMessage(screen.host.isReview()
+                                                            ? "This token belongs to the review workspace on this device."
+                                                            : null)
                                                     .setView(secret)
                                                     .setPositiveButton("Done", null)
                                                     .create();

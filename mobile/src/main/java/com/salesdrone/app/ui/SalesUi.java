@@ -38,6 +38,9 @@ public final class SalesUi {
     public interface Host {
         boolean configured();
         boolean isDemo();
+        boolean isReview();
+        void startReview(Result<JSONObject> callback);
+        void resetReview(Runnable done);
         WorkspaceApi workspaceApi();
         void restore(Result<JSONObject> callback);
         void signIn(Result<JSONObject> callback);
@@ -188,7 +191,7 @@ public final class SalesUi {
         return String.join(" · ", a);
     }
     private String scope() {
-        return (host.isDemo() ? "sample/" : "live/")
+        return (host.isReview() ? "review/" : host.isDemo() ? "sample/" : "live/")
                 + s(profile == null ? null : profile.optJSONObject("identity"), "uid");
     }
     private boolean cap(String name) {
@@ -661,6 +664,7 @@ public final class SalesUi {
         }
         welcome.render(shell.body, busy, host.configured(), error, invitation == null ? null : s(invitation, "role"),
                 () -> { host.action("SIGN_IN"); authenticate(host::signIn); }, () -> authenticate(host::startDemo),
+                () -> authenticate(host::startReview),
                 () -> authenticate(cb -> host.acceptInvitation(s(invitation, "id"), cb)), this::signOut,
                 this::showDiagnosticsDialog);
     }
@@ -877,6 +881,7 @@ public final class SalesUi {
     private void today() {
         eyebrow(LocalDate.now(displayZone()).format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
         title("Today");
+        if (host.isReview()) hint("Review workspace · Fictional records on this device");
         ArrayList<JSONObject> open = new ArrayList<>();
         for (JSONObject t : tasks.items)
             if ("Pending".equals(s(t, "state")))

@@ -22,6 +22,7 @@ import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
 import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.LiveSession;
+import com.salesdrone.app.data.ReviewSession;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
 import com.salesdrone.app.data.WorkspaceTool;
@@ -33,6 +34,7 @@ import org.json.JSONObject;
 public final class MainActivity extends Activity implements SalesUi.Host {
     private static final int DIAL = 4201, WORKSPACE_TOOL = 4202;
     private LiveSession live;
+    private ReviewSession review;
     private DemoWorkspace sample;
     private SalesUi ui;
     private CallReview callReview;
@@ -48,6 +50,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         super.onCreate(saved);
         mode = getSharedPreferences("workspace-mode", MODE_PRIVATE);
         live = ((SalesDroneApplication) getApplication()).liveSession();
+        review = ((SalesDroneApplication) getApplication()).reviewSession();
         sample = new DemoWorkspace(this);
         ui = new SalesUi(this, this);
         callReview = new CallReview(
@@ -143,17 +146,32 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     public boolean isDemo() {
         return mode.getBoolean("demo", false);
     }
+    @Override public boolean isReview() { return review.active(); }
+    @Override public void startReview(Result<JSONObject> result) {
+        sessionGeneration++;
+        live.signOut();
+        review.enter();
+        ProductAnalytics.reviewWorkspace(true);
+        identifyCurrentUser();
+        review.profile(identifiedResult(result));
+    }
+    @Override public void resetReview(Runnable done) {
+        if (!isReview()) return;
+        review.invalidate();
+        new Thread(() -> { review.reset(); runOnUiThread(done); }, "review-reset").start();
+    }
     @Override
     public boolean configured() {
         return live.configured();
     }
     @Override
     public WorkspaceApi workspaceApi() {
-        return isDemo() ? sample : live.api();
+        return isReview() ? review.api() : isDemo() ? sample : live.api();
     }
     @Override
     public void restore(Result<JSONObject> result) {
-        if (isDemo())
+        if (isReview()) review.profile(identifiedResult(result));
+        else if (isDemo())
             result.success(sample.profile());
         else
             live.restore(identifiedResult(result));
@@ -161,6 +179,8 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override
     public void startDemo(Result<JSONObject> result) {
         sessionGeneration++;
+        review.leave();
+        ProductAnalytics.reviewWorkspace(false);
         ReminderPush.forget(this);
         live.signOut();
         mode.edit().putBoolean("demo", true).apply();
@@ -170,6 +190,8 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     }
     @Override
     public void signIn(Result<JSONObject> result) {
+        review.leave();
+        ProductAnalytics.reviewWorkspace(false);
         mode.edit().putBoolean("demo", false).apply();
         live.signIn(this, identifiedResult(result));
     }
@@ -180,7 +202,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     }
 
     private void identifyCurrentUser() {
-        Telemetry.identity(getApplicationContext(), isDemo() ? null : live.signedInEmail());
+        Telemetry.identity(getApplicationContext(), isDemo() || isReview() ? null : live.signedInEmail());
     }
     private Result<JSONObject> identifiedResult(Result<JSONObject> delegate) {
         int requestedSession = sessionGeneration;
@@ -205,6 +227,8 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override
     public void signOut() {
         sessionGeneration++;
+        review.leave();
+        ProductAnalytics.reviewWorkspace(false);
         dialLead = null;
         callReview.clear();
         ReminderPush.forget(this);
@@ -257,7 +281,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     }
     @Override
     public boolean enterpriseCalls() {
-        return BuildConfig.ENTERPRISE_CALLS && !isDemo() && live.hasUser();
+        return BuildConfig.ENTERPRISE_CALLS && !isDemo() && !isReview() && live.hasUser();
     }
     @Override
     public void importCall(String leadId, String phone) {

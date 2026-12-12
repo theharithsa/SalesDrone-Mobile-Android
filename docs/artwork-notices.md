@@ -4,6 +4,8 @@ The SalesDrone mark in the Android app and launcher comes from the parent SalesD
 
 The Google sign-in mark comes from Google’s Android branding kit. [Google Identity branding guidelines](https://developers.google.com/identity/branding-guidelines)
 
+The Play feature graphic uses the parent project’s AI-generated “One lead, many conversations” illustration. Its Play asset declaration identifies that artwork. The fourteen phone and tablet screenshots capture the running Android app with fictional CRM records. [Illustration provenance](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/assets/salesdrone-guide-illustrations/QA.md)
+
 The following notices apply to the SalesDrone assets.
 
 [SalesDrone brand mark](https://github.com/theharithsa/SalesDrone/blob/e514979f37d3a0b85568a6ffbef7199d4ee5895d/apps/web/public/brand/salesdrone-mark.png) · [iOS callback artwork](https://github.com/theharithsa/SalesDrone-Mobile-iOS/blob/c0310c11d017eb2284fa365ed709ece21db1aa03/design/ios/artwork/phone-day.svg)

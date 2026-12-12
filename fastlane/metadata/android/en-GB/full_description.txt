@@ -6,4 +6,4 @@ Start your day with the leads, callbacks and tasks that need your attention. Sal
 • Schedule a follow-up, change its due date or mark it complete.
 • Filter the lead worksheet, explore pipeline reports and import enquiries from a CSV or Excel workbook.
 
-Sign in with Google to access an authorised SalesDrone workspace. Your role determines which leads, reports and team tools you can open. Choose Open demo workspace to try the app with fictional records on your device.
+Sign in with Google to access an authorised SalesDrone workspace. Your role determines which leads, reports and team tools you can open. Choose Open review workspace to try the tools with fictional records and a mailbox on your device.

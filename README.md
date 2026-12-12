@@ -2,11 +2,13 @@
 
 SalesDrone gives a rep access to their workspace leads, callbacks, tasks and conversation history. The native Android app uses the same authenticated API as [SalesDrone CRM](https://github.com/theharithsa/SalesDrone) and the [iOS app](https://github.com/theharithsa/SalesDrone-Mobile-iOS).
 
-[Watch the 1 min 49 s native Android walkthrough](design/android/SalesDrone-1.3-native-review.mp4) · [Compare Android with the web app](docs/web-android-parity.md)
+[Watch a comment save, reopen and local email reply in 53 seconds](design/android/SalesDrone-1.3.1-review-workspace.mp4) · [Full native walkthrough](design/android/SalesDrone-1.3-native-review.mp4) · [Compare Android with the web app](docs/web-android-parity.md)
 
 ## Run the app
 
-Open the repository in Android Studio, select **mobile**, and run the **crmDebug** variant on Android 10 or later. Use **Continue with Google** for your workspace or **Open demo workspace** to try the app with fictional records stored on the device. Live builds use the Android registration for `com.salesdrone.app` and Firebase App Check.
+Open the repository in Android Studio, select **mobile**, and run the **crmDebug** variant on Android 10 or later. **Continue with Google** opens your SalesDrone membership using Firebase App Check. **Open demo workspace** offers a short tour with sample leads. **Open review workspace** opens the full native interface as an Admin with fictional records and no sign-in.
+
+In the review workspace, leads, comments, attachments, imports and settings survive an app restart. Messages and replies use an on-device mailbox. The assistant, scores and reminders use local providers. **Settings → Reset review workspace** restores the sample data. The privacy policy and account-deletion form are available in Settings. [SalesDrone privacy policy](https://theharithsa.github.io/SalesDrone-Mobile-Android/privacy/)
 
 Build and install from a checkout with Android SDK 37 and JDK 17 or a compatible newer JDK.
 
@@ -40,29 +42,37 @@ The regular app processes selected share text and requests no SMS or call-log pe
 
 The `mobile` release uses R8 full mode with code and resource shrinking. The Android App Bundle contains the optimization metadata and mapping file Google Play uses for analysis and crash deobfuscation. To compare bundles locally, run Google’s Android CLI with `android analyze --analysis=optimization -f json path/to/release.aab`. [Google Play’s DEX metrics](https://developer.android.com/google/play/vitals/code-optimization)
 
-Google Play made 1.3.0 (6) available to internal testers on 12 December 2026. It rates DEX optimization **High** and reports **80% obfuscation**. [Build 6 Play Console report](design/android/Play-1.3-dex.jpg) · [Build 5 report](design/android/Play-1.2-dex.jpg)
+Google Play made 1.3.1 (7) available to internal testers on 12 December 2026. Play rates DEX optimization **High**, reports **80% obfuscation** and confirms 16 KB page-size support. [Build 7 Play Console report](design/android/Play-1.3.1-dex.jpg) · [Build 6 report](design/android/Play-1.3-dex.jpg)
 
-| DEX measure | Play 1.1.0 (4) | Play 1.2.0 (5) | Play 1.3.0 (6) | Signed 1.3.0 bundle, Google Android CLI |
-| --- | ---: | ---: | ---: | ---: |
-| Optimization rating | Low | High | High | R8 full mode |
-| Optimization percentage | — | — | — | 81.22% |
-| Obfuscation percentage | 2% | 79% | 80% | 81.72% |
-| Shrinking percentage | — | — | — | 81.71% |
-| Uncompressed DEX | 23.7 MB | 4.18 MB | 4.25 MB | 4,246,200 bytes |
+| DEX measure | Play 1.1.0 (4) | Play 1.2.0 (5) | Play 1.3.0 (6) | Play 1.3.1 (7) | Signed 1.3.1 bundle, Google Android CLI |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Optimization rating | Low | High | High | High | R8 full mode |
+| Optimization percentage | — | — | — | — | 81.40% |
+| Obfuscation percentage | 2% | 79% | 80% | 80% | 81.44% |
+| Shrinking percentage | — | — | — | — | 81.43% |
+| Uncompressed DEX | 23.7 MB | 4.18 MB | 4.25 MB | 4.31 MB | 4,306,664 bytes |
 
-A dash indicates an empty field in Play Console. The Android CLI matched build 6’s signed DEX checksum to its R8 metadata. Google Play has the ReTrace mapping and matching AndroidX DataStore native symbol tables for all four architectures. The resource shrinker retains the sign-in client ID used by Android Credential Manager.
+A dash indicates an empty field in Play Console. The Android CLI matched build 7’s signed DEX checksum to its R8 metadata. Google Play has the ReTrace mapping and matching QuickJS and AndroidX DataStore native symbol tables for all four architectures. The resource shrinker retains the sign-in client ID used by Android Credential Manager.
 
-The workspace uses Android views, native dialogs and the system document picker. Reports, the worksheet, lead administration, Email, imports and settings share the current rep’s authenticated session. The Gradle project builds the app directly from Java and Android resources.
+The workspace uses Android views, native dialogs and the system document picker. Reports, the worksheet, lead administration, Email, imports and settings share the current rep’s authenticated session. Gradle packages the Java and Kotlin sources, Android resources and the review workspace's CRM rules.
+
+The packaged review rules are built from [SalesDrone at e514979](https://github.com/theharithsa/SalesDrone/tree/e514979f37d3a0b85568a6ffbef7199d4ee5895d). To regenerate them, run `npm ci` in a clean checkout of that revision, then run the following in the Android repository.
+
+```sh
+npm ci --prefix review-workspace
+npm run --prefix review-workspace build -- /absolute/path/to/SalesDrone
+```
 
 ## Monitoring
 
-Google Analytics for Firebase measures screen visits, sign-in, and lead, call, comment and task workflows in the Android app. Product events include the workspace mode so reports can distinguish demo and live use. Dynatrace captures performance, traced requests, crash reports and masked Session Replay. Its user tag is the Firebase email for a signed-in rep or an app-scoped device identifier when signed out. The **Usage diagnostics** switch starts enabled and controls both services. [Event definitions and verification](docs/observability.md)
+Google Analytics for Firebase measures screen visits, sign-in, and lead, call, comment and task workflows in the Android app. Product events identify live, demo and review sessions. Dynatrace captures performance, traced requests, crash reports and masked Session Replay. Its user tag is the Firebase email for a signed-in rep or an app-scoped device identifier when signed out. The **Usage diagnostics** switch starts enabled and controls both services. [Event definitions and verification](docs/observability.md)
 
 ## Design and source
 
 | Path | Purpose |
 | --- | --- |
 | `mobile/` | Native Android CRM screens, local demo, Firebase integration and device tests |
+| `review-workspace/` | Pinned CRM rules, on-device service providers and reproducible bundle build |
 | `design/android/` | Android design board, navigation detail and recordings |
 | `docs/` | Data model, API contract and observability notes |
 

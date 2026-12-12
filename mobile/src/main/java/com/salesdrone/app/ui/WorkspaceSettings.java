@@ -168,8 +168,14 @@ final class WorkspaceSettings {
                 if (admin()) row("Workspace controls", "Export, assigned leads and feature access", () -> open(Page.POLICY));
                 if (!host.isDemo()) row("More workspace settings", "Devices, archives and workspace tools", () -> open(Page.WEB));
                 row("About SalesDrone", "Android " + BuildConfig.VERSION_NAME, () -> open(Page.ABOUT));
+                row("Privacy & data", "Privacy policy and account deletion", () -> PrivacyScreen.open(w));
                 diagnostics.run();
-                button(host.isDemo() ? "Leave demo" : "Sign out", signOut);
+                if (host.isReview()) button("Reset review workspace", () -> new AlertDialog.Builder(w.activity)
+                        .setTitle("Erase review records on this device?")
+                        .setMessage("This deletes the local review records and attachments. Open the review workspace again for a fresh set.")
+                        .setNegativeButton("Cancel", null)
+                        .setPositiveButton("Erase review data", (dialog, which) -> host.resetReview(signOut)).show());
+                button(host.isReview() ? "Leave review workspace" : host.isDemo() ? "Leave demo" : "Sign out", signOut);
             }
             case PROFILE -> {
                 JSONObject identity = profile.optJSONObject("identity"), member = profile.optJSONObject("member");

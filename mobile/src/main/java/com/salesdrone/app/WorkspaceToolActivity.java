@@ -27,6 +27,8 @@ public final class WorkspaceToolActivity extends ComponentActivity {
     public boolean demo, dark;
     public JSONObject profile, fields = new JSONObject(), sampleData = new JSONObject();
     private LiveSession session;
+    private ReviewSession reviewer;
+    private boolean review;
     private SalesDroneApi api;
     private DemoWorkspace sample;
     private NativeWorkspace ui;
@@ -61,6 +63,8 @@ public final class WorkspaceToolActivity extends ComponentActivity {
         demo = getSharedPreferences("workspace-mode", MODE_PRIVATE).getBoolean("demo", false);
         if (demo) sample = new DemoWorkspace(this);
         session = ((SalesDroneApplication) getApplication()).liveSession();
+        reviewer = ((SalesDroneApplication) getApplication()).reviewSession();
+        review = reviewer.active();
         ui = new NativeWorkspace(this);
         documents = new WorkspaceDocuments(this, ui::error);
         getWindow().setNavigationBarContrastEnforced(false);
@@ -92,7 +96,7 @@ public final class WorkspaceToolActivity extends ComponentActivity {
     }
 
     public void verify() {
-        if (demo
+        if (review != reviewer.active() || demo
                 != getSharedPreferences("workspace-mode", MODE_PRIVATE).getBoolean("demo", false)) {
             finish();
             return;
@@ -101,8 +105,7 @@ public final class WorkspaceToolActivity extends ComponentActivity {
         if (demo) accept(sample.profile());
         else {
             ui.cover(true);
-            session.restore(
-                    new Result<>() {
+            Result<JSONObject> callback = new Result<>() {
                         public void success(JSONObject p) {
                             if (visible && epoch == generation) accept(p);
                         }
@@ -110,7 +113,9 @@ public final class WorkspaceToolActivity extends ComponentActivity {
                         public void failure(ApiError e) {
                             if (visible && epoch == generation) deny(e.getMessage());
                         }
-                    });
+                    };
+            if (review) reviewer.profile(callback);
+            else session.restore(callback);
         }
     }
 
@@ -141,7 +146,7 @@ public final class WorkspaceToolActivity extends ComponentActivity {
         owner = stamp;
         profile = p;
         verified = true;
-        if (!demo) api = session.api();
+        if (!demo) api = review ? reviewer.api() : session.api();
         if (started) {
             ui.resumeVerified();
             deliverPicker();
@@ -203,6 +208,7 @@ public final class WorkspaceToolActivity extends ComponentActivity {
     public boolean active() {
         return visible && verified && !isFinishing() && !isDestroyed();
     }
+    public boolean isReview() { return review; }
 
     public boolean has(String capability) {
         return WorkspaceTool.has(profile.optJSONObject("member"), capability);
@@ -317,6 +323,10 @@ public final class WorkspaceToolActivity extends ComponentActivity {
 
     public void device(String id, Runnable done) {
         if (!active() || demo || tool != WorkspaceTool.DEVICES) return;
+        if (review && id != null) {
+            api.workspaceRequest(WorkspaceTool.DEVICES, "DELETE", "/devices/" + id, null, null, guard(v -> done.run(), ui::error));
+            return;
+        }
         if (id != null) {
             ReminderPush.revoke(this, api, id, guard(v -> done.run(), ui::error));
             return;
@@ -326,7 +336,22 @@ public final class WorkspaceToolActivity extends ComponentActivity {
                         != PackageManager.PERMISSION_GRANTED) {
             permissionDone = done;
             requestPermissions(new String[] {android.Manifest.permission.POST_NOTIFICATIONS}, 3203);
-        } else ReminderPush.register(this, api, guard(v -> done.run(), ui::error));
+        } else registerDevice(done);
+    }
+
+    private void registerDevice(Runnable done) {
+        if (!review) { ReminderPush.register(this, api, guard(v -> done.run(), ui::error)); return; }
+        var prefs = getSharedPreferences("review-notifications", MODE_PRIVATE);
+        String id = prefs.getString("installation", null);
+        if (id == null) {
+            id = UUID.randomUUID().toString();
+            prefs.edit().putString("installation", id).apply();
+        }
+        Map<String, String> values = new HashMap<>();
+        values.put("id", id);
+        values.put("token", "local-review-device-" + id);
+        values.put("label", "Review device · " + Build.MODEL);
+        api.workspaceRequest(WorkspaceTool.DEVICES, "POST", "/devices", new JSONObject(values), null, guard(v -> done.run(), ui::error));
     }
 
     @Override
@@ -336,7 +361,7 @@ public final class WorkspaceToolActivity extends ComponentActivity {
             Runnable done = permissionDone;
             permissionDone = null;
             if (grants.length > 0 && grants[0] == PackageManager.PERMISSION_GRANTED)
-                ReminderPush.register(this, api, guard(v -> done.run(), ui::error));
+                registerDevice(done);
             else ui.error("Allow notifications to receive reminders on this device.");
         }
     }
