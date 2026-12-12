@@ -38,14 +38,17 @@ The regular app processes selected share text and requests no SMS or call-log pe
 
 The `mobile` release uses R8 full mode with code and resource shrinking. The Android App Bundle contains the optimization metadata and mapping file Google Play uses for analysis and crash deobfuscation. To compare bundles locally, run Google’s Android CLI with `android analyze --analysis=optimization -f json path/to/release.aab`. [Google Play’s DEX metrics](https://developer.android.com/google/play/vitals/code-optimization)
 
-| DEX measure | 1.1.0 (4), Play and signed bundle | 1.2.0 (5), signed bundle analyzed with Google's Android CLI |
-| --- | ---: | ---: |
-| Optimized | No percentage reported | 80.17% |
-| Obfuscated | 2% | 80.67% |
-| Shrunk | No percentage reported | 80.66% |
-| Uncompressed DEX | 23.72 MB | 4.18 MB |
+Google Play made version 1.2.0 (5) available on the internal track on 12 December 2026. The bundle explorer rated its DEX optimization **High**. [View the Play Console report](design/android/Play-1.2-dex.jpg)
 
-Google’s analyzer matched the final DEX checksum to the R8 metadata. The 82.4% reduction above compares uncompressed DEX bytes across releases. The resource shrinker retains the sign-in client ID used by Android Credential Manager.
+| DEX measure | Google Play 1.1.0 (4) | Google Play 1.2.0 (5) | Signed 1.2.0 bundle analyzed with Google’s Android CLI |
+| --- | ---: | ---: | ---: |
+| Optimization rating | Low | High | R8 full mode |
+| Optimization percentage | — | — | 80.17% |
+| Obfuscation percentage | 2% | 79% | 80.67% |
+| Shrinking percentage | — | — | 80.66% |
+| Uncompressed DEX | 23.7 MB | 4.18 MB | 4,177,968 bytes |
+
+A dash is an empty field in Play Console. The analyzer matched the signed DEX checksum to the R8 metadata. Uncompressed DEX fell 82.4% from build 4’s 23,721,732 bytes. Build 5 also has its ReTrace mapping and the matching AndroidX DataStore native symbol tables for all four shipped architectures in Play. The resource shrinker retains the sign-in client ID used by Android Credential Manager.
 
 Advanced screens run inside the app and use the existing Android authentication session. Their assets are checked in, so an Android build works without Node. To rebuild these assets from the pinned [SalesDrone web source](https://github.com/theharithsa/SalesDrone/tree/e514979f37d3a0b85568a6ffbef7199d4ee5895d), use Node 24.15 or later in the 24.x series and run `python3 workspace-ui/build.py`. The builder creates a temporary checkout and installs its locked dependencies.
 
