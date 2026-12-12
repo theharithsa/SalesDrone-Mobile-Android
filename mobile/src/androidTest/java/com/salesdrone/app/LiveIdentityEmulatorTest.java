@@ -1,6 +1,9 @@
 package com.salesdrone.app;
 
+import android.app.Activity;
+import android.app.Instrumentation;
 import android.content.Context;
+import android.content.Intent;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -20,7 +23,27 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeNotNull;
 
-/** Run both methods in separate instrumentation processes against a local demo Firebase project. */
+/**
+ * Optional real Firebase identity test. Use a throwaway checkout and the Firebase Auth emulator.
+ * <ol>
+ *   <li>Start the Firebase CLI with {@code emulators:start --only auth --project demo-salesdrone-auth}.
+ *       Set the auth listener to {@code 127.0.0.1:9199} in its local firebase.json.</li>
+ *   <li>In the checkout only, set the mobile applicationId to {@code com.salesdrone.app.authqa}.
+ *       Supply a synthetic google-services.json for that package and project, with a numeric
+ *       sender ID, a matching Android app ID, a dummy API key starting with AIza (39 characters
+ *       total), and a type-3 OAuth client. Use no production credentials. In this test APK only,
+ *       permit cleartext for the single domain {@code 127.0.0.1} via a network-security-config.</li>
+ *   <li>Build {@code :mobile:assembleCrmDebug :mobile:assembleCrmDebugAndroidTest}. Install both
+ *       APKs on the test AVD and run {@code adb reverse tcp:9199 tcp:9199}.</li>
+ *   <li>Run {@code adb shell am instrument -w -e authEmulatorPort 9199 -e class
+ *       com.salesdrone.app.LiveIdentityEmulatorTest#signInEmulatedGoogleAccount
+ *       com.salesdrone.app.authqa.test/androidx.test.runner.AndroidJUnitRunner} on a fresh
+ *       installation. Run {@code adb shell am force-stop com.salesdrone.app.authqa}, then run
+ *       the same instrumentation command for {@code restoredGoogleAccountAndSignOutNotifyObserver}.</li>
+ * </ol>
+ * The default test suite skips both cases. They require the emulator argument, and reject any
+ * project other than the demo project before performing sign-in.
+ */
 public class LiveIdentityEmulatorTest {
     private static final String EMAIL = "android-firebase-auth-qa@example.invalid";
     private LiveSession session;
@@ -53,6 +76,13 @@ public class LiveIdentityEmulatorTest {
             assertEquals(EMAIL, session.signedInEmail());
             assertTrue(auth.getCurrentUser().getProviderData().stream()
                     .anyMatch(provider -> "google.com".equals(provider.getProviderId())));
+            // Exercise a normal Activity stop so pending encrypted Firebase preferences reach disk
+            // before the instrumentation runner terminates this process.
+            Instrumentation runner = InstrumentationRegistry.getInstrumentation();
+            Intent open = new Intent(runner.getTargetContext(), MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            Activity screen = runner.startActivitySync(open);
+            runner.runOnMainSync(screen::finish);
+            runner.waitForIdleSync();
         } finally {
             unsubscribe.run();
         }
