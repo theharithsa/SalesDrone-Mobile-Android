@@ -2,10 +2,7 @@ package com.salesdrone.app.ui;
 
 import android.app.AlertDialog;
 import android.app.TimePickerDialog;
-import android.content.ActivityNotFoundException;
-import android.content.Intent;
 import android.content.SharedPreferences;
-import android.net.Uri;
 import android.view.Gravity;
 import android.widget.LinearLayout;
 import android.widget.Switch;
@@ -45,7 +42,7 @@ final class WorkspaceSettings {
         Page(String title, Screen screen) { this.title = title; this.screen = screen; }
     }
 
-    private static final String[] APPEARANCE_FIELDS = {"appearance", "timezone"};
+    private static final String[] APPEARANCE_FIELDS = {"appearance", "timezone", "displayScale", "bookMode", "accentPalette", "fontStyle"};
     private static final String[] REMINDER_FIELDS = {"automaticReminders", "reminderTime", "nextWeekRule", "moveWeekends"};
     private static final String[] EMAIL_FIELDS = {"leadUpdates", "taskUpdates", "releaseUpdates", "dailyEnabled",
             "dailyTime", "weeklyEnabled", "weeklyTime", "weeklyDay", "timezone", "digestInsights"};
@@ -185,7 +182,16 @@ final class WorkspaceSettings {
                 choice("Theme", "appearance", new String[]{"system","light","dark"},
                         new String[]{"Follow system","Light","Dark"}, "system");
                 timezone("Display time zone");
-                if (!host.isDemo()) webRow("Browser fonts, colours and display scale", "appearance");
+                choice("Accent colour", "accentPalette", new String[]{"blue","teal","plum","clay","monochrome"},
+                        new String[]{"Ocean","Forest","Plum","Terracotta","Black and white"}, "blue");
+                choice("Interface font", "fontStyle", new String[]{"standard","inter","source-sans","lora","open-sans","source-serif","patrick-hand","caveat"},
+                        new String[]{"Standard","Inter","Source Sans 3","Lora","Open Sans","Source Serif 4","Patrick Hand","Caveat"}, "standard");
+                int[] scales = {85,90,100,110,125};
+                String[] sizes = {"85%","90%","100%","110%","125%"};
+                int selectedScale = draft.optInt("displayScale", 100);
+                row("Display scale", selectedScale + "%", () -> picker("Display scale", sizes,
+                        Arrays.asList(sizes).indexOf(selectedScale + "%"), index -> change("displayScale", scales[index])));
+                toggle("Book mode", "bookMode", false);
                 saveButton();
             }
             case REMINDERS -> {
@@ -226,37 +232,38 @@ final class WorkspaceSettings {
             }
             case WEB -> {
                 hint("Choose a workspace setting.");
-                webRow("Notifications & devices", "notifications");
-                webRow("Archives", "archives");
+                toolRow("Notifications & devices", "notifications");
+                toolRow("Archives", "archives");
                 if (admin()) {
-                    webRow("Field definitions", "fields"); webRow("Field order", "field-order");
-                    webRow("Lead page header", "lead-header"); webRow("Choice lists", "choices");
-                    webRow("Dashboard insights", "ai"); webRow("Lead scoring", "scoring"); webRow("Lead research", "research");
-                    webRow("People & access", "access"); webRow("Developer settings", "developer");
-                    webRow("Workspace email notifications", "email-workspace"); webRow("Lead data management", "data");
+                    toolRow("Field definitions", "fields"); toolRow("Field order", "field-order");
+                    toolRow("Lead page header", "lead-header"); toolRow("Choice lists", "choices");
+                    toolRow("Dashboard insights", "ai"); toolRow("Lead scoring", "scoring"); toolRow("Lead research", "research");
+                    toolRow("People & access", "access"); toolRow("Developer settings", "developer");
+                    toolRow("Workspace email notifications", "email-workspace"); toolRow("Lead data management", "data");
                 }
             }
             case ABOUT -> {
                 row("SalesDrone for Android", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")", null);
                 hint("SalesDrone brings leads, conversations and follow-ups into one workspace.");
-                if (!host.isDemo()) webRow("The story behind SalesDrone", "about");
+                android.widget.ImageView story = new android.widget.ImageView(w.activity);
+                story.setImageResource(com.salesdrone.app.R.drawable.about_workflow);
+                story.setAdjustViewBounds(true);
+                story.setImportantForAccessibility(android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+                w.add(body, story, 12);
+                w.add(body, w.text("The story behind each row", 20, w.ink, true), 14);
+                hint("A spreadsheet can hold an enquiry. SalesDrone keeps the calls, conversations and follow-ups with that record, so the next rep can see what the customer needs.");
+                hint("Built for founders, independent businesses and small sales teams that start their day in a spreadsheet.");
             }
         }
     }
 
-    private void webRow(String label, String section) {
+    private void toolRow(String label, String section) {
         com.salesdrone.app.data.WorkspaceTool tool = com.salesdrone.app.data.WorkspaceTool.from(section);
         if (tool != null && tool.available(profile, host.isDemo())) {
-            row(label, "Open in SalesDrone", () -> host.openTool(tool, w.dark));
+            row(label, "", () -> host.openTool(tool, w.dark));
             return;
         }
-        row(label, "Opens in browser", () -> {
-            if (host.isDemo()) return;
-            Uri uri = Uri.parse("https://sales-drone-avinya.firebaseapp.com/settings").buildUpon()
-                    .appendQueryParameter("section", section).build();
-            try { w.activity.startActivity(new Intent(Intent.ACTION_VIEW, uri).addCategory(Intent.CATEGORY_BROWSABLE)); }
-            catch (ActivityNotFoundException | SecurityException ex) { toast("No browser is available."); }
-        });
+
     }
 
     String appearance(JSONObject preferences) {

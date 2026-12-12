@@ -9,7 +9,7 @@ import org.json.JSONObject;
 
 import java.util.Arrays;
 
-/** Destinations also identify the set of API operations their packaged screen can use. */
+/** Each native workspace destination grants access to a specific set of API operations. */
 public enum WorkspaceTool {
     LEAD_TOOLS("lead-tools", "Lead tools", "leads:read", false),
     WORKSHEET("worksheet", "Lead worksheet", "leads:read", true),

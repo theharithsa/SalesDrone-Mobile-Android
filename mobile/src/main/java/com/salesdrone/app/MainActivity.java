@@ -86,9 +86,10 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     public void appearance(boolean useDark) {
         if (dark != useDark) setTheme(useDark ? R.style.SalesDroneDarkTheme : R.style.SalesDroneTheme);
         dark = useDark;
-        int surface = useDark ? Color.rgb(18, 27, 39) : Color.rgb(246, 245, 240);
+        int surface = useDark ? Color.rgb(18, 27, 39) : Color.WHITE;
         if (frame != null)
             frame.setBackgroundColor(surface);
+        getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);
         getWindow().setStatusBarColor(surface);
         getWindow().setNavigationBarColor(surface);
         if (Build.VERSION.SDK_INT >= 30) {
