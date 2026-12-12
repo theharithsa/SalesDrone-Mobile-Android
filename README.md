@@ -18,7 +18,11 @@ adb shell am start -n com.salesdrone.app/.MainActivity
 
 For live sign-in from a fresh checkout, place the registered Android client’s `google-services.json` in `mobile/` before building. The file stays local. The Google sign-in client needs the build’s signing SHA-1, and Play Integrity requires the appropriate signing SHA-256 and app registration. [Firebase Google sign-in](https://firebase.google.com/docs/auth/android/google-signin) · [Firebase Play Integrity setup](https://firebase.google.com/docs/app-check/android/play-integrity-provider)
 
-The development APK is registered for Google sign-in. Production workspace verification requires Play app signing and Firebase App Check enrollment for the Play Integrity provider.
+## Install the Play test build
+
+An invited tester can open the internal-test opt-in link with their tester account, join the test, and install SalesDrone from Google Play. Open the app and choose **Continue with Google** using an active SalesDrone member account.
+
+Google Play manages the app-signing keys for `com.salesdrone.app`. Firebase App Check uses Play Integrity with the `PLAY_RECOGNIZED` requirement and the registered Play app-signing certificates. For a release, build the `mobile` module’s `crmRelease` Android App Bundle, sign it with the private upload key, and upload it to the internal-testing track. When Play rotates an app-signing key, register the applicable SHA-256 fingerprint with Firebase App Check and the SHA-1 fingerprint for Google sign-in. [Play App Signing](https://support.google.com/googleplay/android-developer/answer/9842756) · [Firebase Play Integrity](https://firebase.google.com/docs/app-check/android/play-integrity-provider)
 
 ## Rep workflows
 
