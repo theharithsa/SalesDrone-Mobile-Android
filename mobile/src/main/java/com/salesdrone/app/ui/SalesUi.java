@@ -10,6 +10,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.SystemClock;
 import android.text.Editable;
 import android.text.InputFilter;
 import android.text.TextWatcher;
@@ -42,6 +43,7 @@ public final class SalesUi {
         void startReview(Result<JSONObject> callback);
         void resetReview(Runnable done);
         WorkspaceApi workspaceApi();
+        void loadProfilePhoto(JSONObject identity, Consumer<android.graphics.Bitmap> display);
         void restore(Result<JSONObject> callback);
         void signIn(Result<JSONObject> callback);
         void acceptInvitation(String id, Result<JSONObject> callback);
@@ -61,6 +63,7 @@ public final class SalesUi {
 
     private enum Route { SIGN, ROOT, TOOLS, INBOX, COMPANIES, COMPANY_LEADS, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
     private static final String[] TABS = {"Today", "Leads", "Review", "Tasks"};
+    private static final long DASHBOARD_FRESH_MS = Duration.ofMinutes(5).toMillis();
     private final Activity activity;
     private final Host host;
     private final Widgets w;
@@ -82,6 +85,13 @@ public final class SalesUi {
     private boolean foreground, lastScreenWasDemo;
     private Route route = Route.SIGN, workspaceReturn = Route.ROOT, formReturn = Route.ROOT;
     private JSONObject profile, lead, fields, invitation;
+    private AccountAvatar avatar;
+    private WorkspaceInsights dashboard;
+    private int dashboardStamp;
+    private long dashboardLoadedAt;
+    private ZoneId dashboardZone;
+    private boolean dashboardLoading;
+    private String dashboardError = "";
     private String leadId = "", query = "", find = "", searchField = "name", error = "", shared = "";
     private int tab, epoch, detailStamp;
     private boolean busy, started, fieldsLoading, detailLoading, taskCompleted;
@@ -145,7 +155,10 @@ public final class SalesUi {
     }
     public void setForeground(boolean value) {
         foreground = value;
-        if (foreground) reportVisibleScreen();
+        if (foreground) {
+            loadDashboardIfNeeded();
+            reportVisibleScreen();
+        }
     }
     public void saveState(Bundle b) {
         b.putInt("sales-tab", tab);
@@ -275,6 +288,9 @@ public final class SalesUi {
                         return;
                     }
                     profile = p;
+                    JSONObject identity = p.optJSONObject("identity");
+                    avatar = new AccountAvatar(s(identity, "name"));
+                    host.loadProfilePhoto(identity, avatar::setPhoto);
                     if (cap("leads:read")) fetchFields();
                     invitation = null;
                     route = Route.ROOT;
@@ -304,6 +320,8 @@ public final class SalesUi {
         companyMembers.reset();
         companyQuery = selectedCompany = "";
         profile = lead = fields = invitation = null;
+        avatar = null;
+        invalidateDashboard();
         editLead = editTask = null;
         taskTitle = taskNote = "";
         leadDraft.clear();
@@ -329,6 +347,7 @@ public final class SalesUi {
             else if (!page.loaded && !page.loading) loadCompanyPage(false);
         }
         if (route == Route.ROOT) {
+            loadDashboardIfNeeded();
             if ((tab == 0 || tab == 3) && !tasks.loaded)
                 loadTasks(false);
             if ((tab == 0 || tab == 1) && !leads.loaded && cap("leads:read"))
@@ -531,13 +550,8 @@ public final class SalesUi {
             case WORKSPACE -> workspaceDepth() > 0 ? "Settings" : workspaceReturn == Route.DETAIL ? "Lead" : TABS[tab];
             default -> null;
         };
-        String initials = null;
-        if (profile != null && (route == Route.ROOT || route == Route.DETAIL)) {
-            String name = s(profile.optJSONObject("identity"), "name").trim();
-            initials =
-                    name.isEmpty() ? "Me" : String.valueOf(name.charAt(0)).toUpperCase(Locale.getDefault());
-        }
-        shell.begin(motion(), previous, initials, this::back, () -> {
+        boolean showAvatar = route == Route.ROOT || route == Route.DETAIL;
+        shell.begin(motion(), previous, showAvatar ? avatar : null, this::back, () -> {
             rememberOffset();
             workspaceSettings.reset();
             workspaceReturn = route;
@@ -680,7 +694,7 @@ public final class SalesUi {
         return workspaceSettings.page == WorkspaceSettings.Page.HOME ? 0 : 1;
     }
     private String workspacePageName() { return workspaceSettings.page.name(); }
-    private void workspace() { workspaceSettings.render(shell.body, profile); }
+    private void workspace() { workspaceSettings.render(shell.body, profile, avatar); }
 
     private void diagnosticsControl() { diagnosticsControl(shell.body); }
 
@@ -858,6 +872,7 @@ public final class SalesUi {
     public void returnedFromTool(String action, String id) {
         lastReportedScreen = null;
         if (profile == null) return;
+        invalidateDashboard();
         leads.reset();
         tasks.reset();
         companies.reset();
@@ -878,10 +893,93 @@ public final class SalesUi {
         enter();
     }
 
+    private void invalidateDashboard() {
+        dashboardStamp++;
+        dashboard = null;
+        dashboardLoading = false;
+        dashboardError = "";
+        dashboardZone = null;
+    }
+
+    private void loadDashboardIfNeeded() {
+        if (route != Route.ROOT || tab != 0 || !cap("leads:read") || dashboardLoading) return;
+        if (!dashboardError.isEmpty()) return;
+        if (dashboard == null || !displayZone().equals(dashboardZone)
+                || SystemClock.elapsedRealtime() - dashboardLoadedAt >= DASHBOARD_FRESH_MS) loadDashboard();
+    }
+
+    private void loadDashboard() {
+        if (dashboardLoading || !cap("leads:read")) return;
+        int stamp = ++dashboardStamp;
+        boolean retry = !dashboardError.isEmpty();
+        dashboardLoading = true;
+        dashboardError = "";
+        dashboardZone = displayZone();
+        if (retry || dashboard != null) redrawRoot();
+        WorkspaceApi client = api();
+        client.dashboard(result(snapshot -> {
+            if (stamp != dashboardStamp) return;
+            dashboardLoading = false;
+            dashboardLoadedAt = SystemClock.elapsedRealtime();
+            dashboard = new WorkspaceInsights(w, snapshot, host.isDemo(), canReadScore(),
+                    client::dashboardInsights, this::openInsightRecord);
+            if (tab == 0) redrawRoot();
+        }, ex -> {
+            if (stamp != dashboardStamp) return;
+            dashboardLoading = false;
+            dashboardError = message(ex);
+            if (accessDenied(ex.status)) dashboard = null;
+            if (tab == 0) redrawRoot();
+        }));
+    }
+
+    private void openInsightRecord(String type, String id) {
+        if ("lead".equals(type)) {
+            openLead(id);
+            return;
+        }
+        int stamp = dashboardStamp;
+        api().task(id, result(task -> {
+            if (route == Route.ROOT && tab == 0 && stamp == dashboardStamp) taskActions(task);
+        }, ex -> {
+            if (route == Route.ROOT && tab == 0 && stamp == dashboardStamp) toast(message(ex));
+        }));
+    }
+
+    private void workspaceInsights() {
+        LinearLayout header = w.row();
+        TextView heading = w.text("Workspace insights", 20, w.ink, true);
+        heading.setAccessibilityHeading(true);
+        header.addView(heading, w.grow());
+        if (dashboard != null && dashboardLoading) {
+            header.addView(new ProgressBar(activity), w.dp(24), w.dp(24));
+        } else if (dashboard != null && dashboardError.isEmpty()) {
+            TextView refresh = w.text("Refresh", 14, w.blue, true);
+            refresh.setGravity(Gravity.CENTER);
+            refresh.setMinimumHeight(w.dp(48));
+            w.pad(refresh, 8, 0, 4, 0);
+            w.clickable(refresh, w.paper, 12, false, this::loadDashboard);
+            header.addView(refresh);
+        }
+        add(header, 8);
+        if (!dashboardError.isEmpty()) {
+            hint(dashboardError);
+            action("Retry dashboard", false, this::loadDashboard);
+        } else if (dashboard == null) hint("Loading workspace insights…");
+        if (dashboard != null) {
+            dashboard.render(shell.body);
+            action("View full dashboard", false, () -> {
+                rememberOffset();
+                host.openTool(WorkspaceTool.DASHBOARD, w.dark);
+            });
+        }
+    }
+
     private void today() {
         eyebrow(LocalDate.now(displayZone()).format(DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.getDefault())));
         title("Today");
         if (host.isReview()) hint("Review workspace · Fictional records on this device");
+        if (cap("leads:read")) workspaceInsights();
         ArrayList<JSONObject> open = new ArrayList<>();
         for (JSONObject t : tasks.items)
             if ("Pending".equals(s(t, "state")))
@@ -1223,6 +1321,7 @@ public final class SalesUi {
     private static boolean accessDenied(int status) { return status == 401 || status == 403 || status == 404; }
 
     private void resetLeadLists() {
+        invalidateDashboard();
         for (Page list : new Page[] {leads, choices, tasks, companies, companyMembers}) list.reset();
     }
 
@@ -2343,6 +2442,7 @@ public final class SalesUi {
         }
     }
     private void confirmWrite(String key, ProductAnalytics.Completion completion) {
+        invalidateDashboard();
         // Only the callback that consumes this pending receipt can report a successful write.
         try {
             if (!key.equals(new JSONObject(pending()).getString("key"))) return;

@@ -635,109 +635,61 @@ final class WorkspaceReports {
 
     void dashboard() {
         screen.show("Pipeline report");
-        screen.get(
-                "/dashboard",
-                p -> {
-                    JSONObject facts = obj(p, "facts"),
-                            coverage = obj(p, "coverage"),
-                            viz = obj(p, "visualization");
-                    screen.row(
-                            "Active leads",
-                            s(coverage, "totalLeads"),
-                            () -> leadList("Active leads", "/leads?limit=25"));
-                    screen.row(
-                            "Pending reminders",
-                            s(facts, "pendingTasks"),
-                            () -> screen.host.jump("tasks", ""));
-                    String label = s(viz, "label");
-                    screen.section(label.isEmpty() ? "Sales stage" : label);
-                    groups(objs(viz, "groups"), s(viz, "field"));
-                    if (!screen.host.demo)
-                        screen.action(
-                                "Change grouping",
-                                () -> {
-                                    List<JSONObject> opts = objs(viz, "availableFields");
-                                    var labels = new ArrayList<>(List.of("Automatic"));
-                                    for (var o : opts) labels.add(s(o, "label"));
-                                    screen.choices(
-                                            "Group leads by",
-                                            labels,
-                                            i ->
-                                                    screen.write(
-                                                            "PATCH",
-                                                            "/me",
-                                                            json(
-                                                                    "dashboardField",
-                                                                    i == 0
-                                                                            ? "auto"
-                                                                            : s(
-                                                                                    opts.get(i - 1),
-                                                                                    "field")),
-                                                            v -> screen.refresh()));
-                                });
-                    for (String group :
-                            List.of(
-                                    "workload",
-                                    "sectors",
-                                    "cities",
-                                    "outcomes",
-                                    "scoreDistribution"))
-                        if (!objs(p, group).isEmpty()) {
-                            screen.section(human(group));
-                            groups(objs(p, group), "");
-                        }
-                    for (String key : keys(facts))
-                        if (!"pendingTasks".equals(key))
-                            screen.row(human(key), s(facts, key), null);
-                    trend(p, "newLeads", "calls");
-                    for (var l : objs(p, "priority")) screen.lead(l);
-                    for (var t : objs(p, "tasks"))
-                        screen.row(
-                                first(t, "title", "name"),
-                                date(t, "dueAt"),
-                                () -> screen.host.jump("task", s(t, "id")));
-                    if (!screen.host.demo && p.optBoolean("intelligenceEnabled")) {
-                        Runnable briefing =
-                                () ->
-                                        screen.write(
-                                                "POST",
-                                                "/dashboard/insights",
-                                                json(),
-                                                v -> {
-                                                    screen.section("Sales briefing");
-                                                    JSONObject b =
-                                                            v.has("briefing")
-                                                                    ? obj(v, "briefing")
-                                                                    : v;
-                                                    screen.detail(
-                                                            first(
-                                                                    b,
-                                                                    "headline",
-                                                                    "summary",
-                                                                    "text"));
-                                                    for (var i : objs(b, "insights")) {
-                                                        screen.row(
-                                                                s(i, "title"),
-                                                                s(i, "detail"),
-                                                                null);
-                                                        for (String id : strings(i, "leadIds"))
-                                                            screen.action(
-                                                                    "Open lead",
-                                                                    () ->
-                                                                            screen.host.jump(
-                                                                                    "lead", id));
-                                                        for (String id : strings(i, "taskIds"))
-                                                            screen.action(
-                                                                    "Open reminder",
-                                                                    () ->
-                                                                            screen.host.jump(
-                                                                                    "task", id));
-                                                    }
-                                                });
-                        screen.action("Get insights", briefing);
-                        if ("automatic".equals(s(p, "insightMode"))) briefing.run();
-                    }
-                });
+        screen.get("/dashboard", p -> {
+            WorkspaceInsights insights = new WorkspaceInsights(
+                    screen.w, p, screen.host.demo, screen.host.feature("intelligence"),
+                    result -> screen.host.request("POST", "/dashboard/insights", json(), null, result),
+                    screen.host::jump);
+            insights.render(screen.content);
+            JSONObject viz = obj(p, "visualization");
+            screen.section("Pipeline");
+            screen.row("Active leads", s(obj(p, "coverage"), "totalLeads"),
+                    () -> leadList("Active leads", "/leads?limit=25"));
+            if (!"stage".equals(s(viz, "field"))) groups(objs(p, "stages"), "stage");
+            if (!s(viz, "field").isEmpty()) {
+                screen.section(s(viz, "label"));
+                groups(objs(viz, "groups"), s(viz, "field"));
+            }
+            if (!screen.host.demo && !objs(viz, "availableFields").isEmpty())
+                screen.action("Change grouping", () -> chooseGrouping(viz));
+            screen.section("Task workload");
+            screen.row("Pending reminders", s(obj(p, "facts"), "pendingTasks"),
+                    () -> screen.host.jump("tasks", ""));
+            groups(objs(p, "workload"), "");
+            for (String group : List.of("sectors", "cities", "outcomes")) {
+                if (objs(p, group).isEmpty()) continue;
+                screen.section("outcomes".equals(group) ? "Call outcomes" : human(group));
+                groups(objs(p, group), "");
+            }
+            trend(p, "newLeads", "calls");
+            if (insights.intelligenceEnabled()) {
+                if (!objs(p, "scoreDistribution").isEmpty()) {
+                    screen.section("Qualification coverage");
+                    groups(objs(p, "scoreDistribution"), "");
+                }
+                if (!objs(p, "priority").isEmpty()) screen.section("Priority leads");
+                for (var lead : objs(p, "priority")) {
+                    String id = first(lead, "leadId", "id");
+                    screen.row(first(lead, "name", "company"), join(s(lead, "band"), "Score " + s(lead, "score")),
+                            () -> screen.host.jump("lead", id));
+                }
+            }
+            screen.section("Upcoming follow-ups");
+            if (objs(p, "tasks").isEmpty()) screen.detail("No pending follow-ups.");
+            for (var task : objs(p, "tasks"))
+                screen.row(first(task, "title", "name"), join(s(task, "leadName"), date(task, "dueAt")),
+                        () -> screen.host.jump("task", s(task, "id")));
+        });
+    }
+
+    private void chooseGrouping(JSONObject viz) {
+        List<JSONObject> options = objs(viz, "availableFields");
+        var labels = new ArrayList<>(List.of("Automatic"));
+        for (var option : options) labels.add(s(option, "label"));
+        screen.choices("Group leads by", labels, index -> {
+            String field = index == 0 ? "auto" : s(options.get(index - 1), "field");
+            screen.write("PATCH", "/me", json("dashboardField", field), value -> screen.refresh());
+        });
     }
 
     private void groups(List<JSONObject> groups, String field) {
@@ -798,7 +750,8 @@ final class WorkspaceReports {
                                                         s(day, second)
                                                                 + " "
                                                                 + human(second)
-                                                                        .toLowerCase(Locale.ROOT)),
+                                                                        .toLowerCase(Locale.ROOT),
+                                                        day.has("connected") ? s(day, "connected") + " connected" : ""),
                                                 null);
                                 }));
     }

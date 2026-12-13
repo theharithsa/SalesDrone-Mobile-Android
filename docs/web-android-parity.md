@@ -4,9 +4,9 @@ Android 1.3.0 (6) implements the ten destinations and twenty settings sections i
 
 ## Find a workflow
 
-| Web destination | Where it lives in Android 1.3 |
+| Web destination | Where it lives in Android |
 | --- | --- |
-| Today | The Today tab shows the agenda and next callback. Open **Workspace tools → Pipeline report** for grouping, insights and drill-downs to matching leads. |
+| Today | **Workspace insights** shows the visible pipeline, open reminders, 14 days of outreach, and scores when permitted. The briefing follows the workspace’s manual or automatic setting and links to the leads and reminders it references. **View full dashboard** opens pipeline grouping, workloads, call outcomes and follow-ups. The agenda and next callback follow the snapshot. |
 | Leads | Open the Leads tab for search, contact details, configured qualification fields, sales journey, calls, comments and tasks. **Workspace tools → Lead worksheet** adds search across lead fields and comments, column filters, pagination, Excel export and a reviewed batch editor. |
 | Companies | Open the company directory from Leads. Search companies, open the matching lead list or start a new enquiry for that company. |
 | Tasks | The Tasks tab and an individual lead show work in the member’s scope. Authorized reps can create, edit, reschedule, complete, reopen and delete tasks. Open a lead’s task tools to manage assignments. |
@@ -29,7 +29,7 @@ Settings use the signed-in member’s permissions to show the personal and admin
 
 | Sections | Android implementation |
 | --- | --- |
-| Profile, About SalesDrone, Appearance & time | Account and role, illustrated product story and app version, light/dark/system mode, time zone, accent palette, font, reading size, book mode and alphabetical lead index. Reading size builds on Android’s accessibility text scale. |
+| Profile, About SalesDrone, Appearance & time | The header, Settings and Profile show the signed-in Google photo, with initials while it loads or when unavailable. Profile shows the account and role. Appearance controls include light/dark/system mode, time zone, accent palette, font, reading size, book mode and alphabetical lead index. Reading size builds on Android’s accessibility text scale. |
 | Automatic reminders, Email preferences, Reports & lead access, Feature access | Native controls for personal schedules, delivery preferences and authorized workspace policies. |
 | Notifications & devices, Archives | Manage devices and retained leads. Enabling reminders on this Android device also requests its OS notification permission where required. |
 | Field definitions, Field order, Lead page header, Choice lists | Configure the shared lead model, ordering, header fields and workspace choices. |

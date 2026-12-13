@@ -34,6 +34,24 @@ public class SalesDroneApiTest {
         return connection;
     });
 
+    @Test public void dashboardUsesTheWebSnapshotAndAnExplicitEmptyInsightsRequest() throws Exception {
+        ok();
+        call(api::dashboard);
+        assertEquals(1, requests.size());
+        assertEquals("GET", requests.get(0).getRequestMethod());
+        assertEquals("/api/v1/dashboard", requests.get(0).getURL().getPath());
+        ok();
+        call(api::dashboardInsights);
+        RecordedConnection brief = requests.get(1);
+        assertEquals("POST", brief.getRequestMethod());
+        assertEquals("/api/v1/dashboard/insights", brief.getURL().getPath());
+        assertEquals("{}", brief.output.toString("UTF-8"));
+        for (RecordedConnection connection : requests) {
+            assertEquals("Bearer test-id", connection.getRequestProperty("Authorization"));
+            assertEquals("test-attestation", connection.getRequestProperty("X-Firebase-AppCheck"));
+        }
+    }
+
     @Test public void searchAndCursorAreEncodedForOneAuthenticatedOrigin() throws Exception {
         ok();
         assertTrue(call(r -> api.leads("phone", "+91 123 & 45", "p/+==?", r)).getBoolean("ok"));

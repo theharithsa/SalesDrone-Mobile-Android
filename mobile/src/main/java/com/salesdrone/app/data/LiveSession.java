@@ -2,6 +2,7 @@ package com.salesdrone.app.data;
 
 import android.app.Activity;
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.os.CancellationSignal;
 
 import androidx.credentials.ClearCredentialStateRequest;
@@ -25,18 +26,23 @@ import com.google.firebase.appcheck.playintegrity.PlayIntegrityAppCheckProviderF
 import com.google.firebase.auth.FirebaseAuth;
 import com.google.firebase.auth.FirebaseUser;
 import com.google.firebase.auth.GoogleAuthProvider;
+import com.google.firebase.auth.UserInfo;
 
 import com.salesdrone.app.telemetry.Telemetry;
 
 import org.json.JSONObject;
 
-import java.util.function.Consumer;
+import java.net.URL;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /** Firebase identity, Play Integrity attestation and verified SalesDrone membership. */
 public final class LiveSession {
     private static final AtomicLong GENERATION = new AtomicLong();
+    private static final ExecutorService PHOTOS = Executors.newSingleThreadExecutor();
     private final Context context;
     private final String projectId;
     private final String webClientId;
@@ -69,6 +75,33 @@ public final class LiveSession {
     public String signedInEmail() {
         FirebaseUser user = configured() ? auth.getCurrentUser() : null;
         return user == null ? null : user.getEmail();
+    }
+
+    public void loadProfilePhoto(JSONObject identity, Consumer<Bitmap> display) {
+        FirebaseUser user = configured() ? auth.getCurrentUser() : null;
+        if (user == null || identity == null || !user.getUid().equals(identity.optString("uid"))) return;
+        URL photo = GoogleProfilePhoto.trusted(identity.optString("photoURL"));
+        if (photo == null) {
+            for (UserInfo provider : user.getProviderData()) {
+                if (GoogleAuthProvider.PROVIDER_ID.equals(provider.getProviderId())) {
+                    photo = GoogleProfilePhoto.trusted(String.valueOf(provider.getPhotoUrl()));
+                    break;
+                }
+            }
+        }
+        if (photo == null) photo = GoogleProfilePhoto.trusted(String.valueOf(user.getPhotoUrl()));
+        if (photo == null) return;
+        URL source = photo;
+        long generation = GENERATION.get();
+        PHOTOS.execute(() -> {
+            Bitmap bitmap = GoogleProfilePhoto.fetch(source);
+            if (bitmap == null) return;
+            context.getMainExecutor().execute(() -> {
+                FirebaseUser current = auth.getCurrentUser();
+                if (generation == GENERATION.get() && current != null && user.getUid().equals(current.getUid()))
+                    display.accept(bitmap);
+            });
+        });
     }
 
     public Runnable observeEmail(Consumer<String> observer) {

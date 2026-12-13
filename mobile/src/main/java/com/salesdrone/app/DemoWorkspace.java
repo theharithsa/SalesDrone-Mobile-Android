@@ -152,6 +152,20 @@ final class DemoWorkspace implements WorkspaceApi {
                 "activities", db.getJSONArray("activities")));
     }
 
+    @Override public void dashboard(Result<JSONObject> result) {
+        run(result, db -> {
+            ZoneId zone = ZoneId.systemDefault();
+            try {
+                zone = ZoneId.of(personalPreferences().optString("timezone", zone.getId()));
+            } catch (java.time.DateTimeException ignored) { }
+            return DemoTools.dashboard(db, UID, Instant.now(), zone);
+        });
+    }
+
+    @Override public void dashboardInsights(Result<JSONObject> result) {
+        result.failure(new ApiError(403, "DEMO", "The demo uses sample figures only."));
+    }
+
     private void write(
             String route, JSONObject body, String key, Result<JSONObject> result, Request change) {
         run(result, db -> {

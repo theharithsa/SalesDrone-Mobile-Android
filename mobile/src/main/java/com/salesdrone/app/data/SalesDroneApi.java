@@ -83,6 +83,14 @@ public final class SalesDroneApi implements WorkspaceApi {
         request("GET", path("me"), null, null, result);
     }
 
+    @Override public void dashboard(Result<JSONObject> result) {
+        request("GET", path("dashboard"), null, null, result);
+    }
+
+    @Override public void dashboardInsights(Result<JSONObject> result) {
+        request("POST", path("dashboard", "insights"), new JSONObject(), null, result);
+    }
+
     private Uri.Builder settingsRoute(SettingsResource resource) {
         return switch (resource) {
             case PREFERENCES -> path("me");
@@ -302,7 +310,7 @@ public final class SalesDroneApi implements WorkspaceApi {
             status = connection.getResponseCode();
             if (!auth.current()) throw LiveSession.changed();
             boolean ok = status >= 200 && status < 300;
-            byte[] body = read(ok ? connection.getInputStream() : connection.getErrorStream());
+            byte[] body = readLimited(ok ? connection.getInputStream() : connection.getErrorStream(), 8 * 1024 * 1024);
             if (!ok) throw serverFailure(status, new String(body, StandardCharsets.UTF_8));
             return decoder.read(body);
         } catch (IOException e) {
@@ -315,13 +323,13 @@ public final class SalesDroneApi implements WorkspaceApi {
         }
     }
 
-    private static byte[] read(InputStream stream) throws IOException {
+    static byte[] readLimited(InputStream stream, int maxBytes) throws IOException {
         if (stream == null) return new byte[0];
         try (InputStream input = stream; ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
             int length;
             while ((length = input.read(buffer)) != -1) {
-                if (output.size() + length > 8 * 1024 * 1024) throw new IOException("Response too large");
+                if (output.size() + length > maxBytes) throw new IOException("Response too large");
                 output.write(buffer, 0, length);
             }
             return output.toByteArray();
