@@ -27,6 +27,7 @@ dynatrace {
             // Credential providers are measured as one sign-in flow without their token URLs.
             webRequests {
                 urlFilters '(?i)^https://sales-drone-avinya[.]firebaseapp[.]com(?::443)?(?:/.*)?$',
+                        '(?i)^https://[^/]+[.]googleusercontent[.]com(?::443)?(?:/.*)?$',
                         '(?i)^https://(?:identitytoolkit|securetoken|firebaseappcheck|firebaseinstallations|oauth2)[.]googleapis[.]com(?::443)?(?:/.*)?$',
                         '(?i)^https://(?:accounts[.]google[.]com|www[.]googleapis[.]com/identitytoolkit)(?:/.*)?$'
             }

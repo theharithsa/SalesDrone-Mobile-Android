@@ -7,6 +7,8 @@ public interface WorkspaceApi {
     enum SettingsResource { PREFERENCES, EMAIL, POLICY }
     void readSettings(SettingsResource resource, Result<JSONObject> result);
     void updateSettings(SettingsResource resource, JSONObject body, Result<JSONObject> result);
+    void dashboard(Result<JSONObject> result);
+    void dashboardInsights(Result<JSONObject> result);
     void leads(String field, String search, String cursor, Result<JSONObject> result);
     void companies(String search, String cursor, Result<JSONObject> result);
     void companyLeads(String name, String cursor, Result<JSONObject> result);

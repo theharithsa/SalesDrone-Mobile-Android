@@ -40,6 +40,30 @@ public class WorkspaceTest {
         return response[0];
     }
 
+    @Test public void dashboardTracksCallsAndPendingTasksAcrossDemoWrites() throws Exception {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String file = "qa-dashboard-" + UUID.randomUUID();
+        try {
+            DemoWorkspace workspace = new DemoWorkspace(context, context.getSharedPreferences(file, Context.MODE_PRIVATE));
+            JSONObject before = request(workspace::dashboard);
+            assertEquals(4, before.getJSONObject("coverage").getInt("totalLeads"));
+            assertEquals(1, before.getJSONObject("facts").getInt("highPriorityLeads"));
+            assertEquals("anika", before.getJSONArray("priority").getJSONObject(0).getString("leadId"));
+            JSONObject call = new JSONObject().put("type", "call").put("outcome", "Connected").put("expectedVersion", 2);
+            request(r -> workspace.addActivity("anika", call, UUID.randomUUID().toString(), r));
+            JSONObject done = new JSONObject().put("expectedVersion", 1).put("state", "Completed").put("comment", "Connected");
+            request(r -> workspace.updateTask("callback", done, UUID.randomUUID().toString(), r));
+            JSONObject after = request(workspace::dashboard);
+            assertEquals(2, after.getJSONObject("facts").getInt("pendingTasks"));
+            assertEquals(1, after.getJSONObject("facts").getInt("calls14"));
+            assertEquals(1, after.getJSONObject("facts").getInt("connected14"));
+            assertEquals(14, after.getJSONArray("trend").length());
+            assertEquals(1, after.getJSONArray("trend").getJSONObject(13).getInt("calls"));
+        } finally {
+            context.deleteSharedPreferences(file);
+        }
+    }
+
     @Test public void scopedLeadDetailsRetainFieldsAndOmitPrivateTasks() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         String file = "qa-lead-details-" + UUID.randomUUID();

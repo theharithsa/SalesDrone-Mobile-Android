@@ -32,6 +32,9 @@ All paths below are relative to `/api/v1`. The existing contract supports the pi
 
 | Android action | Existing request | Client behavior |
 | --- | --- | --- |
+| Show the account photo | `GET /me` and Firebase Auth | Verify the Firebase user ID against the member identity. Load the Google photo over HTTPS without sending CRM tokens and keep the bitmap in memory for this account. Use initials if unavailable. |
+| Show workspace insights on Today | `GET /dashboard` | Use the same scoped counts and 14-day activity as the web dashboard. Respect `leads:read`, feature access and scan limits. Refresh when the user requests it or returns after a change. |
+| Get a dashboard briefing | `POST /dashboard/insights` with `{}` | Request it automatically only in automatic mode with intelligence enabled. Otherwise an authorized member can tap **Get insights**. Read the `brief` object from a `Ready` response and open its cited records through the workspace API. |
 | Load Today or Tasks | `GET /tasks?view=accessible` | Follow `nextCursor`. Linked tasks follow lead visibility. Unlinked personal reminders are restricted to their owner. |
 | Find a lead | `GET /leads` with `field` and `search` | For a phone lookup, use the server’s normalized format and percent-encode the leading plus. The lookup is exact and scope-filtered. Require selection when the number matches several records. Offer manual search for missing or unknown numbers. |
 | Open a lead | `GET /leads/{id}`, `GET /leads/{id}/activities`, `GET /field-options` | Load current lead version, paginated history and configured stage/outcome/disposition choices. |

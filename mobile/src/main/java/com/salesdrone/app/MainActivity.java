@@ -168,6 +168,9 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     public WorkspaceApi workspaceApi() {
         return isReview() ? review.api() : isDemo() ? sample : live.api();
     }
+    @Override public void loadProfilePhoto(JSONObject identity, java.util.function.Consumer<android.graphics.Bitmap> display) {
+        if (!isDemo() && !isReview()) live.loadProfilePhoto(identity, display);
+    }
     @Override
     public void restore(Result<JSONObject> result) {
         if (isReview()) review.profile(identifiedResult(result));

@@ -146,7 +146,7 @@ final class WorkspaceSettings {
 
     void home() { open(Page.HOME); }
 
-    void render(LinearLayout target, JSONObject session) {
+    void render(LinearLayout target, JSONObject session, AccountAvatar avatar) {
         profile = session;
         body = target;
         w.add(body, w.heading(page.title), 0);
@@ -161,7 +161,7 @@ final class WorkspaceSettings {
         switch (page) {
             case HOME -> {
                 JSONObject identity = profile.optJSONObject("identity");
-                row("Profile", host.isDemo() ? "Demo workspace" : identity.optString("name"), () -> open(Page.PROFILE));
+                accountRow(avatar, "Profile", host.isDemo() ? "Demo workspace" : identity.optString("name"), () -> open(Page.PROFILE));
                 row("Appearance & time", "Theme and display time zone", () -> open(Page.APPEARANCE));
                 row("Automatic reminders", "Follow-ups from notes", () -> open(Page.REMINDERS));
                 if (!host.isDemo()) row("Email preferences", "Updates and task digests", () -> open(Page.EMAIL));
@@ -179,7 +179,7 @@ final class WorkspaceSettings {
             }
             case PROFILE -> {
                 JSONObject identity = profile.optJSONObject("identity"), member = profile.optJSONObject("member");
-                row("Name", identity.optString("name"), null);
+                accountRow(avatar, "Name", identity.optString("name"), null);
                 row("Email", identity.optString("email"), null);
                 row("Workspace role", member.optString("role"), null);
                 row("Lead access", "all".equals(member.optString("scope")) ? "All permitted leads" : "Assigned leads", null);
@@ -441,6 +441,19 @@ final class WorkspaceSettings {
     private static void put(JSONObject target, String key, Object value) {
         try { target.put(key, value); }
         catch (JSONException e) { throw new IllegalArgumentException(e); }
+    }
+    private void accountRow(AccountAvatar avatar, String title, String value, Runnable action) {
+        LinearLayout line = w.row();
+        w.pad(line, 4, 12, 4, 12);
+        int size = action == null ? 72 : 48;
+        line.addView(avatar.view(w, size), w.dp(size), w.dp(size));
+        LinearLayout labels = w.column();
+        w.pad(labels, 14, 0, 0, 0);
+        labels.addView(w.text(title, 16, w.ink, true));
+        labels.addView(w.text(value, 15, w.muted, false));
+        line.addView(labels, w.grow());
+        if (action != null) w.clickable(line, w.paper, 10, false, action);
+        w.add(body, line, 6);
     }
     private void row(String title, String value, Runnable action) {
         LinearLayout box = w.column();

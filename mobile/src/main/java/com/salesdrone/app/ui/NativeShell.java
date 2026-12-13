@@ -37,7 +37,8 @@ final class NativeShell {
     private float headerFontScale, navigationFontScale;
     private int headerAccent, navigationAccent;
     private android.graphics.Typeface headerFace;
-    private String headerBack, headerInitials;
+    private String headerBack;
+    private AccountAvatar headerAvatar;
     LinearLayout body;
     ScrollView scroll;
 
@@ -61,19 +62,19 @@ final class NativeShell {
         root.getViewTreeObserver().addOnGlobalLayoutListener(this::updateNavigationVisibility);
     }
 
-    void begin(Motion motion, String previous, String initials, Runnable back, Runnable workspace) {
+    void begin(Motion motion, String previous, AccountAvatar avatar, Runnable back, Runnable workspace) {
         if (root == null) createFrame();
         root.setBackgroundColor(w.paper);
         float fontScale = w.activity.getResources().getConfiguration().fontScale * w.scale;
         if (header.getChildCount() == 0 || headerDark != w.dark || headerAccent != w.blue || headerFace != w.face || headerFontScale != fontScale
-                || !Objects.equals(headerBack, previous) || !Objects.equals(headerInitials, initials)) {
+                || !Objects.equals(headerBack, previous) || headerAvatar != avatar) {
             headerBack = previous;
-            headerInitials = initials;
+            headerAvatar = avatar;
             headerDark = w.dark;
             headerFace = w.face;
             headerAccent = w.blue;
             headerFontScale = fontScale;
-            setHeader(previous, initials, back, workspace);
+            setHeader(previous, avatar, back, workspace);
         }
         if (motion != Motion.SAME || scroll == null) {
             replacePage(motion);
@@ -83,7 +84,7 @@ final class NativeShell {
         scroll.setBackgroundColor(w.paper);
     }
 
-    private void setHeader(String previous, String initials, Runnable back, Runnable workspace) {
+    private void setHeader(String previous, AccountAvatar avatar, Runnable back, Runnable workspace) {
         header.removeAllViews();
         LinearLayout name = w.row();
         if (previous == null) {
@@ -104,9 +105,8 @@ final class NativeShell {
             w.clickable(name, w.paper, 12, false, back);
         }
         header.addView(name, w.grow());
-        if (initials != null) {
-            TextView profile = w.text(initials, 13, w.ink, true);
-            profile.setGravity(Gravity.CENTER);
+        if (avatar != null) {
+            FrameLayout profile = avatar.view(w, 48);
             profile.setContentDescription("Open workspace");
             w.clickable(profile, w.pale, 24, false, workspace);
             header.addView(profile, w.dp(48), w.dp(48));

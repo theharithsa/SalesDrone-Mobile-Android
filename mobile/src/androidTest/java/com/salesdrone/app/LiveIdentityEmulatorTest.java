@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.Intent;
+import android.graphics.Bitmap;
 
 import androidx.test.platform.app.InstrumentationRegistry;
 
@@ -19,6 +20,7 @@ import org.junit.Test;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.Assert.*;
 import static org.junit.Assume.assumeNotNull;
@@ -43,6 +45,8 @@ import static org.junit.Assume.assumeNotNull;
  * </ol>
  * The default test suite skips both cases. They require the emulator argument, and reject any
  * project other than the demo project before performing sign-in.
+ * Add {@code -e verifyGooglePhoto true} to both commands to also fetch Google's public default
+ * profile image. Without this option the two tests work entirely against the local emulator.
  */
 public class LiveIdentityEmulatorTest {
     private static final String EMAIL = "android-firebase-auth-qa@example.invalid";
@@ -69,13 +73,15 @@ public class LiveIdentityEmulatorTest {
         });
         try {
             String claims = new JSONObject().put("sub", "android-firebase-auth-qa")
-                    .put("email", EMAIL).put("email_verified", true).toString();
+                    .put("email", EMAIL).put("email_verified", true)
+                    .put("picture", "https://lh3.googleusercontent.com/a/default-user=s96-c").toString();
             Tasks.await(auth.signInWithCredential(GoogleAuthProvider.getCredential(claims, null)),
                     15, TimeUnit.SECONDS);
             assertTrue(signedIn.await(5, TimeUnit.SECONDS));
             assertEquals(EMAIL, session.signedInEmail());
             assertTrue(auth.getCurrentUser().getProviderData().stream()
                     .anyMatch(provider -> "google.com".equals(provider.getProviderId())));
+            verifyGooglePhoto();
             // Exercise a normal Activity stop so pending encrypted Firebase preferences reach disk
             // before the instrumentation runner terminates this process.
             Instrumentation runner = InstrumentationRegistry.getInstrumentation();
@@ -98,11 +104,27 @@ public class LiveIdentityEmulatorTest {
         });
         try {
             assertTrue(restored.await(5, TimeUnit.SECONDS));
+            verifyGooglePhoto();
             InstrumentationRegistry.getInstrumentation().runOnMainSync(session::signOut);
             assertTrue(signedOut.await(5, TimeUnit.SECONDS));
             assertNull(session.signedInEmail());
         } finally {
             unsubscribe.run();
         }
+    }
+
+    private void verifyGooglePhoto() throws Exception {
+        if (!"true".equals(InstrumentationRegistry.getArguments().getString("verifyGooglePhoto"))) return;
+        // No photoURL from /me here, so the Google provider must supply the URL.
+        JSONObject identity = new JSONObject().put("uid", auth.getCurrentUser().getUid());
+        CountDownLatch arrived = new CountDownLatch(1);
+        AtomicReference<Bitmap> image = new AtomicReference<>();
+        InstrumentationRegistry.getInstrumentation().runOnMainSync(() ->
+                session.loadProfilePhoto(identity, bitmap -> {
+                    image.set(bitmap);
+                    arrived.countDown();
+                }));
+        assertTrue("Google photo did not arrive", arrived.await(18, TimeUnit.SECONDS));
+        assertTrue(image.get().getWidth() > 0 && image.get().getWidth() <= 256);
     }
 }
