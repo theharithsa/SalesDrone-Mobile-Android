@@ -46,6 +46,35 @@ final class WorkspaceInsights {
 
     boolean intelligenceEnabled() { return intelligence; }
 
+    void summary(LinearLayout body, Runnable leads, Runnable tasks, Runnable calls) {
+        var facts = obj(snapshot, "facts");
+        var line = w.row();
+        line.setBackground(w.surface(w.card, 19, true));
+        w.pad(line, 0, 15, 0, 15);
+        String[] names = {"Leads", "Open tasks", "Calls · 14 days"};
+        int[] values = {obj(snapshot, "coverage").optInt("totalLeads"), facts.optInt("pendingTasks"), facts.optInt("calls14")};
+        Runnable[] actions = {leads, tasks, calls};
+        for (int i = 0; i < names.length; i++) {
+            if (i > 0) {
+                var rule = new android.view.View(w.activity);
+                rule.setBackgroundColor(w.line);
+                line.addView(rule, Math.max(1, w.dp(.6f)), w.dp(46));
+            }
+            var cell = w.column();
+            cell.setGravity(Gravity.CENTER_HORIZONTAL);
+            cell.setMinimumHeight(w.dp(56));
+            w.clickable(cell, android.graphics.Color.TRANSPARENT, 10, false, actions[i]);
+            var count = w.text(numbers.format(values[i]), 25, w.ink, true);
+            count.setGravity(Gravity.CENTER);
+            w.add(cell, count, 0);
+            var label = w.text(names[i], w.narrow() ? 12 : 13, w.muted, false);
+            label.setGravity(Gravity.CENTER);
+            w.add(cell, label, 5);
+            line.addView(cell, w.grow());
+        }
+        w.add(body, line, 4);
+    }
+
     void render(LinearLayout body) {
         JSONObject facts = obj(snapshot, "facts"), coverage = obj(snapshot, "coverage");
         LinearLayout panel = w.column();

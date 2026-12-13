@@ -42,8 +42,20 @@ public final class ReviewWorkspaceTest {
             var lead=call("POST","/leads",new JSONObject().put("name","Jamie Review").put("company","Example Studio")
                     .put("email","jamie@example.test").put("phone","+12025550189").put("enquiryDate","2026-12-10"));
             String path="/leads/"+lead.getString("id");
+            var original=call("GET",path,null);
+            assertTrue(original.has("avatarId") && original.isNull("avatarId"));
+            String avatarKey=UUID.randomUUID().toString();
+            var change=new JSONObject().put("avatarId","sd-04").put("expectedVersion",original.getInt("version"));
+            var updated=reply("PATCH",path,change,avatarKey);
+            assertEquals(200,updated.getInt("status"));
+            assertEquals("sd-04",updated.getJSONObject("body").getString("avatarId"));
+            assertEquals(200,reply("PATCH",path,change,avatarKey).getInt("status"));
+            assertEquals(409,reply("PATCH",path,change,UUID.randomUUID().toString()).getInt("status"));
+            var chosen=call("GET",path,null);
+            assertEquals(original.getInt("version")+1,chosen.getInt("version"));
+            assertEquals("sd-04",chosen.getString("avatarId"));
             var note=new JSONObject().put("type","note").put("notes","Review comment saved on device")
-                    .put("expectedVersion",lead.getInt("version"));
+                    .put("expectedVersion",chosen.getInt("version"));
             String key=UUID.randomUUID().toString();
             assertEquals(200,reply("POST",path+"/activities",note,key).getInt("status"));
             assertEquals(200,reply("POST",path+"/activities",note,key).getInt("status"));
@@ -64,7 +76,12 @@ public final class ReviewWorkspaceTest {
             assertTrue(call("GET",path+"/activities",null).getJSONArray("items").toString().contains("Review comment saved on device"));
             assertArrayEquals(bytes,Base64.decode(engine.exchange("GET",uri,null,"application/octet-stream",null).getString("bytes"),Base64.DEFAULT));
             var stored=call("GET",path,null);
-            call("POST",path+"/archive",new JSONObject().put("expectedVersion",stored.getInt("version")));
+            assertEquals("sd-04",stored.getString("avatarId"));
+            var reset=call("PATCH",path,new JSONObject().put("avatarId",JSONObject.NULL)
+                    .put("expectedVersion",stored.getInt("version")));
+            assertTrue(reset.has("avatarId") && reset.isNull("avatarId"));
+            assertTrue(call("GET",path,null).isNull("avatarId"));
+            call("POST",path+"/archive",new JSONObject().put("expectedVersion",reset.getInt("version")));
             assertTrue(call("GET","/archived-leads",null).getJSONArray("items").toString().contains(lead.getString("id")));
         } finally {engine.reset();folder.delete();}
     }

@@ -21,11 +21,24 @@ final class WorkspaceMail {
         this.screen = screen;
     }
 
+    void open() {
+        var host = screen.host;
+        String record = host.getIntent().getStringExtra("record");
+        if ("new".equals(host.section)) {
+            recipients("Choose recipient", this::selectRecipient);
+        } else if (record != null && record.matches("[a-zA-Z0-9_:-]{1,128}") && "thread".equals(host.section)) {
+            thread(record);
+        } else if (record != null && record.matches("[a-zA-Z0-9_:-]{1,128}") && "compose".equals(host.section)) {
+            screen.show("New email");
+            host.mailRecipient(record, lead -> screen.replace(() -> compose(lead, null)));
+        } else inbox();
+    }
+
     void inbox() {
         screen.show("Email");
         screen.primary(
                 "Compose email",
-                () -> chooseLead("Choose recipient", l -> screen.replace(() -> compose(l, null))));
+                () -> chooseLead("Choose recipient", this::selectRecipient));
         List<String>
                 ids =
                         screen.host.admin()
@@ -50,38 +63,62 @@ final class WorkspaceMail {
                 "/email/threads?filter=" + folder,
                 "No conversations in this mailbox.",
                 t ->
-                        screen.row(
+                        screen.leadRow(
+                                s(t.optJSONObject("lead"), "id"), s(t.optJSONObject("lead"), "avatarId"),
                                 (t.optBoolean("unread") ? "Unread · " : "") + s(t, "subject"),
                                 join(s(t, "correspondent"), s(t, "preview"), date(t, "updatedAt")),
                                 () -> screen.push(() -> thread(s(t, "id")))));
     }
 
     private void chooseLead(String title, Consumer<JSONObject> selected) {
-        screen.push(
-                () -> {
-                    screen.show(title);
-                    var search = screen.input("Name, company, phone or email", "", false);
-                    screen.primary(
-                            "Search leads",
-                            () -> {
-                                screen.clean();
-                                String q = value(search);
-                                screen.push(
-                                        () -> {
-                                            screen.show("Matching leads");
-                                            screen.list(
-                                                    query("/leads?limit=25", "search", q),
-                                                    "No matching leads.",
-                                                    l ->
-                                                            screen.row(
-                                                                    first(l, "name", "company"),
-                                                                    join(
-                                                                            s(l, "company"),
-                                                                            s(l, "email")),
-                                                                    () -> selected.accept(l)));
-                                        });
-                            });
-                });
+        screen.push(() -> recipients(title, selected));
+    }
+
+    private void selectRecipient(JSONObject lead) {
+        if (s(lead, "email").isEmpty() || lead.optBoolean("archived")
+                || lead.optBoolean("doNotContact") || lead.optBoolean("needsReview")) {
+            screen.notice("Choose an active lead with an available email address.");
+            return;
+        }
+        screen.replace(() -> compose(lead, null));
+    }
+
+    private void recipients(String title, Consumer<JSONObject> selected) {
+        recipients(title, selected, "");
+    }
+
+    private void recipients(String title, Consumer<JSONObject> selected, String term) {
+        screen.show(title);
+        var row = screen.w.row();
+        var search = screen.w.search("Search leads", term);
+        row.addView(search, screen.w.grow());
+        Runnable find = () -> {
+            String q = value(search);
+            screen.replace(() -> recipients(title, selected, q));
+        };
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((v, action, event) -> {
+            if (action != android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH) return false;
+            find.run();
+            return true;
+        });
+        var button = screen.w.iconButton(com.salesdrone.app.R.drawable.ui_arrow, "Find leads", screen.w.blue, true, find);
+        var params = new LinearLayout.LayoutParams(screen.w.dp(48), screen.w.dp(48));
+        params.setMarginStart(screen.w.dp(8));
+        row.addView(button, params);
+        screen.w.add(screen.content, row, 15);
+        screen.section(term.isEmpty() ? "Leads" : "Matching leads");
+        String path = "/leads?limit=25";
+        screen.list(term.isEmpty() ? path : query(path, "search", term), "No matching leads.",
+                l -> screen.leadRow(s(l, "id"), s(l, "avatarId"), first(l, "name", "company"),
+                        join(s(l, "company"), s(l, "email")), () -> selected.accept(l)));
+    }
+
+    private void showConversation(String id) {
+        if (screen.host.section == null) {
+            screen.open();
+            screen.push(() -> thread(id));
+        } else screen.resetTo(() -> thread(id));
     }
 
     private void thread(String id) {
@@ -94,7 +131,8 @@ final class WorkspaceMail {
                     screen.detail(s(t, "correspondent"));
                     JSONObject l = obj(t, "lead");
                     if (l.length() > 0)
-                        screen.row(
+                        screen.leadRow(
+                                s(l, "id"), s(l, "avatarId"),
                                 s(l, "name"),
                                 "Linked lead",
                                 () -> screen.host.jump("lead", s(l, "id")));
@@ -121,7 +159,7 @@ final class WorkspaceMail {
                                                                         t.optInt("version"),
                                                                         "confirmation",
                                                                         text),
-                                                                v -> screen.open());
+                                                                v -> finishConversation());
                                                     else screen.error("Enter DELETE to confirm.");
                                                 }));
                     }
@@ -171,19 +209,30 @@ final class WorkspaceMail {
 
     private void compose(JSONObject l, JSONObject thread) {
         boolean reply = thread != null;
-        screen.show(reply ? "Reply" : "Compose email");
-        screen.detail(reply ? s(thread, "correspondent") : join(s(l, "name"), s(l, "email")));
+        screen.show(reply ? "Reply" : "New email", true);
+        if (!s(l, "id").isEmpty()) {
+            screen.leadRow(s(l, "id"), s(l, "avatarId"), s(l, "name"),
+                    reply ? s(thread, "correspondent") : s(l, "email"), null);
+        } else screen.detail(reply ? s(thread, "correspondent") : s(l, "email"));
         EditText subject = reply ? null : screen.input("Subject", "", false);
         EditText msg = screen.input("Message", "", true);
-        msg.setMinLines(6);
+        msg.setHint("Write a message");
+        msg.setMinLines(7);
         LinearLayout tools = screen.w.row();
         for (String label : List.of("Bold", "Italic", "Underline")) {
             var b = screen.w.button(label, false, () -> style(msg, label));
-            tools.addView(b, screen.w.grow());
+            b.setContentDescription(label);
+            b.setTooltipText(label);
+            b.setText(label.substring(0, 1));
+            b.setTextSize(18);
+            if (label.equals("Underline")) b.setPaintFlags(b.getPaintFlags() | android.graphics.Paint.UNDERLINE_TEXT_FLAG);
+            else b.setTypeface(b.getTypeface(), label.equals("Italic") ? Typeface.ITALIC : Typeface.BOLD);
+            screen.w.pad(b, 4, 7, 4, 7);
+            tools.addView(b, screen.w.slot(tools.getChildCount() == 0 ? 0 : 6));
         }
         screen.w.add(screen.content, tools, 6);
-        screen.primary(
-                "Send email",
+        screen.submitInBar(
+                "Send",
                 () -> {
                     String text = value(msg);
                     if (text.isBlank()) {
@@ -225,10 +274,15 @@ final class WorkspaceMail {
                             v -> {
                                 screen.notice("Message queued");
                                 String id = s(v, "threadId");
-                                screen.open();
-                                if (!id.isEmpty()) screen.push(() -> thread(id));
+                                if (id.isEmpty()) finishConversation();
+                                else showConversation(id);
                             });
                 });
+    }
+
+    private void finishConversation() {
+        if (screen.host.section == null) screen.open();
+        else screen.host.finish();
     }
 
     private void style(EditText edit, String label) {
@@ -268,10 +322,7 @@ final class WorkspaceMail {
                                                         l == null ? null : s(l, "id"),
                                                         "expectedVersion",
                                                         t.optInt("version")),
-                                                v -> {
-                                                    screen.open();
-                                                    screen.push(() -> thread(s(t, "id")));
-                                                }));
+                                                v -> showConversation(s(t, "id"))));
         screen.action("Find a lead", () -> chooseLead("Link to a lead", save));
         if (!t.isNull("lead")) screen.action("Remove lead link", () -> save.accept(null));
         else
@@ -280,7 +331,7 @@ final class WorkspaceMail {
                     v -> {
                         JSONObject l = v.optJSONObject("lead");
                         if (l != null)
-                            screen.row(s(l, "name"), "Suggested lead", () -> save.accept(l));
+                            screen.leadRow(s(l, "id"), s(l, "avatarId"), s(l, "name"), "Suggested lead", () -> save.accept(l));
                     });
     }
 }

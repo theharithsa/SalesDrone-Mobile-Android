@@ -1,6 +1,7 @@
 <menu xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:id="@+id/nav_today" android:orderInCategory="0" android:title="@string/nav_today" android:icon="@drawable/ui_today" />
+    <item android:id="@+id/nav_today" android:orderInCategory="0" android:title="@string/nav_today" android:icon="@drawable/sd_home" />
     <item android:id="@+id/nav_leads" android:orderInCategory="1" android:title="@string/nav_leads" android:icon="@drawable/ui_leads" />
-    <item android:id="@+id/nav_review" android:orderInCategory="2" android:title="@string/nav_review" android:icon="@drawable/ui_review" />
-    <item android:id="@+id/nav_tasks" android:orderInCategory="3" android:title="@string/nav_tasks" android:icon="@drawable/ui_tasks" />
+    <item android:id="@+id/nav_emails" android:orderInCategory="2" android:title="@string/nav_emails" android:icon="@drawable/sd_mail" />
+    <item android:id="@+id/nav_tasks" android:orderInCategory="3" android:title="@string/nav_tasks" android:icon="@drawable/sd_list" />
+    <item android:id="@+id/nav_settings" android:orderInCategory="4" android:title="@string/nav_settings" android:icon="@drawable/sd_settings" />
 </menu>

@@ -130,8 +130,20 @@ public final class SalesDroneApi implements WorkspaceApi {
         request("POST", path("invitations", id, "accept"), new JSONObject(), null, result);
     }
 
+    @Override public void emailThreads(String folder, String cursor, Result<JSONObject> result) {
+        Uri.Builder route = path("email", "threads");
+        query(route, "filter", folder);
+        query(route, "cursor", cursor);
+        request("GET", route, null, null, result);
+    }
+
     @Override public void leads(String field, String search, String cursor, Result<JSONObject> result) {
+        leadsByStage(field, search, "", cursor, result);
+    }
+
+    @Override public void leadsByStage(String field, String search, String stage, String cursor, Result<JSONObject> result) {
         Uri.Builder route = path("leads");
+        query(route, "stage", stage);
         query(route, "field", field);
         query(route, "search", search);
         query(route, "cursor", cursor);

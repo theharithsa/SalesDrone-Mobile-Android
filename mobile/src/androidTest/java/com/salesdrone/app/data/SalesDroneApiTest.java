@@ -71,6 +71,23 @@ public class SalesDroneApiTest {
         assertTrue(call.closed);
     }
 
+    @Test public void stageAndMailboxKeepTheirFiltersAcrossCursorPages() throws Exception {
+        ok();
+        ok();
+        call(r -> api.leadsByStage("name", "Anika", "Meeting booked", "next/+", r));
+        Uri leads = Uri.parse(requests.get(0).getURL().toString());
+        assertEquals("/api/v1/leads", leads.getPath());
+        assertEquals("Meeting booked", leads.getQueryParameter("stage"));
+        assertEquals("Anika", leads.getQueryParameter("search"));
+        assertEquals("next/+", leads.getQueryParameter("cursor"));
+        call(r -> api.emailThreads("unread", "next/+", r));
+        Uri inbox = Uri.parse(requests.get(1).getURL().toString());
+        assertEquals("/api/v1/email/threads", inbox.getPath());
+        assertEquals("unread", inbox.getQueryParameter("filter"));
+        assertEquals("next/+", inbox.getQueryParameter("cursor"));
+        assertEquals("GET", requests.get(1).getRequestMethod());
+    }
+
     @Test public void createSendsSelectedEnquiryDateAndFormattedPhone() throws Exception {
         ok();
         JSONObject customFields = new JSONObject().put("cf_territory", "North");

@@ -14,6 +14,7 @@ public interface WorkspaceApi {
     void dashboard(Result<JSONObject> result);
     void dashboardInsights(Result<JSONObject> result);
     void leads(String field, String search, String cursor, Result<JSONObject> result);
+    void leadsByStage(String field, String search, String stage, String cursor, Result<JSONObject> result);
     void companies(String search, String cursor, Result<JSONObject> result);
     void companyLeads(String name, String cursor, Result<JSONObject> result);
     void lead(String id, Result<JSONObject> result);
@@ -26,6 +27,7 @@ public interface WorkspaceApi {
     void leadCollection(String id, LeadCollection collection, String cursor, Result<JSONObject> result);
     void activities(String id, String cursor, Result<JSONObject> result);
     void fieldOptions(Result<JSONObject> result);
+    void emailThreads(String folder, String cursor, Result<JSONObject> result);
     void notifications(String cursor, Result<JSONObject> result);
     void setNotificationRead(String id, boolean read, Result<JSONObject> result);
     void task(String id, Result<JSONObject> result);

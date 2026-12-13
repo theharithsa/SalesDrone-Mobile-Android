@@ -51,7 +51,7 @@ final class WorkspaceReadCache {
         return new org.json.JSONArray().put(identity.optString("uid"))
                 .put(member.opt("role")).put(member.opt("scope")).put(member.opt("version"))
                 .put(member.opt("accessPolicyVersion")).put(member.opt("capabilities"))
-                .put(member.opt("leadFeatureAccess")).toString();
+                .put(member.opt("leadFeatureAccess")).put(profile.optBoolean("emailBeta")).toString();
     }
 
     synchronized void verified(JSONObject profile) {

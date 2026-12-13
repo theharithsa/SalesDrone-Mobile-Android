@@ -6,6 +6,7 @@ import android.os.Handler;
 import android.os.Looper;
 import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.LeadCreateInput;
+import com.salesdrone.app.data.LeadIcons;
 import com.salesdrone.app.data.Result;
 import com.salesdrone.app.data.WorkspaceApi;
 import java.io.InputStream;
@@ -71,6 +72,10 @@ final class DemoWorkspace implements WorkspaceApi {
         } catch (org.json.JSONException e) {
             return object();
         }
+    }
+
+    @Override public void emailThreads(String folder, String cursor, Result<JSONObject> result) {
+        result.failure(new ApiError(403, "DEMO", "Open the review workspace to try email."));
     }
 
     @Override public void readSettings(SettingsResource resource, Result<JSONObject> result) {
@@ -290,13 +295,18 @@ final class DemoWorkspace implements WorkspaceApi {
     }
 
     public void leads(String field, String search, String cursor, Result<JSONObject> result) {
+        leadsByStage(field, search, "", cursor, result);
+    }
+
+    @Override public void leadsByStage(String field, String search, String stage, String cursor, Result<JSONObject> result) {
         run(result, db -> {
             List<JSONObject> matches = new ArrayList<>();
             String needle = search == null ? "" : search.trim().toLowerCase(Locale.ROOT);
             JSONArray rows = db.getJSONArray("leads");
             for (int i = 0; i < rows.length(); i++) {
                 JSONObject lead = rows.getJSONObject(i);
-                if (!lead.optBoolean("archived") && matchesSearch(db, lead, field, needle))
+                if (!lead.optBoolean("archived") && (stage.isEmpty() || stage.equals(lead.optString("stage")))
+                        && matchesSearch(db, lead, field, needle))
                     matches.add(lead);
             }
             matches.sort(Comparator.comparing(row -> row.optString("name")));
@@ -329,7 +339,11 @@ final class DemoWorkspace implements WorkspaceApi {
     }
 
     public void lead(String id, Result<JSONObject> result) {
-        run(result, db -> find(db, "leads", id));
+        run(result, db -> {
+            JSONObject lead = find(db, "leads", id);
+            if (!lead.has("avatarId")) lead.put("avatarId", JSONObject.NULL);
+            return lead;
+        });
     }
 
     public void activities(String id, String cursor, Result<JSONObject> result) {
@@ -449,6 +463,11 @@ final class DemoWorkspace implements WorkspaceApi {
             JSONObject lead = find(db, "leads", id);
             checkVersion(lead, body);
             String oldStage = lead.optString("stage"), oldDiscussion = lead.optString("initialDiscussion");
+            if (body.has("avatarId")) {
+                if (!body.isNull("avatarId") && LeadIcons.indexOf(body.optString("avatarId")) < 0)
+                    throw new ApiError(400, "AVATAR", "Choose an available lead icon.");
+                lead.put("avatarId", body.get("avatarId"));
+            }
             copyLeadFields(lead, body);
             bump(lead);
             recordStage(db, lead, oldStage);

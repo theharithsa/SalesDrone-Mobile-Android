@@ -1,8 +1,6 @@
 package com.salesdrone.app.ui;
 
 import android.animation.ValueAnimator;
-import android.content.res.ColorStateList;
-import android.view.ContextThemeWrapper;
 import android.view.Gravity;
 import android.view.View;
 import android.view.animation.PathInterpolator;
@@ -13,17 +11,12 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
-import com.google.android.material.bottomnavigation.BottomNavigationView;
-import com.google.android.material.navigation.NavigationBarView;
-import com.google.android.material.navigationrail.NavigationRailView;
 import com.salesdrone.app.R;
-import java.util.Objects;
 import java.util.function.IntConsumer;
 
 /** Persistent screen chrome. Only a destination change replaces the scrolling page. */
 final class NativeShell {
     enum Motion { SAME, REPLACE, ENTER, TAB, FORWARD, BACK }
-    private static final int[] TABS = {R.id.nav_today, R.id.nav_leads, R.id.nav_review, R.id.nav_tasks};
     private static final int MATCH = Widgets.MATCH, WRAP = Widgets.WRAP;
     private static final PathInterpolator ENTER = new PathInterpolator(.2f, 0f, 0f, 1f);
 
@@ -32,13 +25,9 @@ final class NativeShell {
     private LinearLayout root, page, header;
     private FrameLayout viewport;
     private ScrollView outgoing;
-    private NavigationBarView navigation;
-    private boolean rail, compactLabels, navigationDark, showNavigation, headerDark;
-    private float headerFontScale, navigationFontScale;
-    private int headerAccent, navigationAccent;
-    private android.graphics.Typeface headerFace;
-    private String headerBack;
-    private AccountAvatar headerAvatar;
+    private NavigationDock navigation;
+    private boolean rail, navigationDark, showNavigation;
+    private int navigationAccent;
     LinearLayout body;
     ScrollView scroll;
 
@@ -65,17 +54,8 @@ final class NativeShell {
     void begin(Motion motion, String previous, AccountAvatar avatar, Runnable back, Runnable workspace) {
         if (root == null) createFrame();
         root.setBackgroundColor(w.paper);
-        float fontScale = w.activity.getResources().getConfiguration().fontScale * w.scale;
-        if (header.getChildCount() == 0 || headerDark != w.dark || headerAccent != w.blue || headerFace != w.face || headerFontScale != fontScale
-                || !Objects.equals(headerBack, previous) || headerAvatar != avatar) {
-            headerBack = previous;
-            headerAvatar = avatar;
-            headerDark = w.dark;
-            headerFace = w.face;
-            headerAccent = w.blue;
-            headerFontScale = fontScale;
-            setHeader(previous, avatar, back, workspace);
-        }
+        header.setVisibility(previous == null && avatar == null ? View.GONE : View.VISIBLE);
+        setHeader(previous, avatar, back, workspace);
         if (motion != Motion.SAME || scroll == null) {
             replacePage(motion);
         } else {
@@ -86,18 +66,20 @@ final class NativeShell {
 
     private void setHeader(String previous, AccountAvatar avatar, Runnable back, Runnable workspace) {
         header.removeAllViews();
+        if (header.getVisibility() == View.GONE) return;
         LinearLayout name = w.row();
         if (previous == null) {
             ImageView mark = new ImageView(w.activity);
             mark.setImageResource(R.drawable.ui_mark);
             if (w.dark) mark.setColorFilter(w.ink);
             name.addView(mark, w.dp(30), w.dp(30));
-            TextView brand = w.text("SalesDrone", 20, w.ink, true);
+            TextView brand = w.text("SalesDrone", 17, w.ink, true);
             w.pad(brand, 8, 0, 0, 0);
             name.addView(brand);
+            name.setMinimumHeight(w.dp(48));
         } else {
-            name.addView(w.icon(R.drawable.ui_back, w.blue), w.dp(22), w.dp(22));
-            TextView text = w.text(previous, 15, w.blue, true);
+            name.addView(w.icon(R.drawable.ui_back, w.ink), w.dp(22), w.dp(22));
+            TextView text = w.text(previous, 16, w.ink, true);
             w.pad(text, 6, 0, 0, 0);
             name.addView(text);
             name.setMinimumHeight(w.dp(48));
@@ -111,6 +93,19 @@ final class NativeShell {
             w.clickable(profile, w.pale, 24, false, workspace);
             header.addView(profile, w.dp(48), w.dp(48));
         }
+    }
+
+    void todayHeader(Runnable tools, Runnable inbox) {
+        var name = (LinearLayout) header.getChildAt(0);
+        name.addView(w.icon(R.drawable.sd_down, w.muted), w.dp(20), w.dp(20));
+        w.clickable(name, w.paper, 16, false, tools);
+        name.setContentDescription("Workspace tools");
+        if (inbox != null) header.addView(w.iconButton(R.drawable.sd_bell, "Notifications", w.ink, false, inbox),
+                1, new LinearLayout.LayoutParams(w.dp(48), w.dp(48)));
+    }
+
+    void headerAction(int image, String label, Runnable press) {
+        header.addView(w.iconButton(image, label, w.ink, true, press), w.dp(48), w.dp(48));
     }
 
     private void replacePage(Motion motion) {
@@ -165,80 +160,34 @@ final class NativeShell {
                 }).start();
     }
 
-    void nav(int active) {
+    void nav(int active, boolean unread) {
         showNavigation = active >= 0;
         int width = w.activity.getResources().getConfiguration().screenWidthDp;
         boolean wide = width >= 600;
-        float fontScale = w.activity.getResources().getConfiguration().fontScale * w.scale;
-        boolean narrowWithLargeText = width < 360 && fontScale >= 1.6f;
-        if (showNavigation && (navigation == null || wide != rail || w.dark != navigationDark || navigationAccent != w.blue
-                || navigationFontScale != fontScale || narrowWithLargeText != compactLabels)) {
-            if (navigation != null) {
-                (rail ? root : page).removeView(navigation);
-            }
+        if (showNavigation && (navigation == null || wide != rail || w.dark != navigationDark
+                || navigationAccent != w.blue)) {
+            if (navigation != null) (rail ? root : page).removeView(navigation);
             rail = wide;
-            compactLabels = narrowWithLargeText;
             navigationDark = w.dark;
             navigationAccent = w.blue;
-            navigationFontScale = fontScale;
-            createNavigation();
+            navigation = new NavigationDock(w, rail, select);
+            if (rail) {
+                var params = new LinearLayout.LayoutParams(w.dp(68), w.dp(292));
+                params.gravity = Gravity.CENTER_VERTICAL;
+                params.setMarginStart(w.dp(10));
+                root.addView(navigation, 0, params);
+            } else {
+                int inset = w.dp(width < 360 ? 13 : 20);
+                var params = new LinearLayout.LayoutParams(MATCH, w.dp(64));
+                params.setMargins(inset, w.dp(7), inset, w.dp(9));
+                page.addView(navigation, params);
+            }
         }
         if (showNavigation) {
-            // setChecked updates the Material indicator without triggering another route change.
-            navigation.getMenu().findItem(TABS[active]).setChecked(true);
+            navigation.select(active);
+            navigation.unread(unread);
         }
         updateNavigationVisibility();
-    }
-
-    private void createNavigation() {
-        ContextThemeWrapper theme = new ContextThemeWrapper(w.activity,
-                w.dark ? com.google.android.material.R.style.Theme_Material3_Dark_NoActionBar
-                       : com.google.android.material.R.style.Theme_Material3_Light_NoActionBar);
-        if (rail) {
-            NavigationRailView side = new NavigationRailView(theme);
-            side.setMenuGravity(Gravity.CENTER);
-            navigation = side;
-        } else {
-            BottomNavigationView bottom = new BottomNavigationView(theme);
-            bottom.setItemHorizontalTranslationEnabled(false);
-            navigation = bottom;
-        }
-        navigation.inflateMenu(R.menu.sales_destinations);
-        navigation.setElevation(rail ? 0f : w.dp(2));
-        navigation.setBackground(w.surface(androidx.core.graphics.ColorUtils.setAlphaComponent(w.card, w.dark ? 236 : 244), 24, true));
-        navigation.setClipToOutline(true);
-        navigation.setLabelVisibilityMode(NavigationBarView.LABEL_VISIBILITY_LABELED);
-        if (compactLabels) {
-            int labelStyle = com.google.android.material.R.style.TextAppearance_Material3_LabelSmall;
-            navigation.setItemTextAppearanceActive(labelStyle);
-            navigation.setItemTextAppearanceInactive(labelStyle);
-        }
-        navigation.setLabelFontScalingEnabled(true);
-        navigation.setLabelMaxLines(2);
-        navigation.setItemIconSize(w.dp(24));
-        navigation.setItemActiveIndicatorColor(ColorStateList.valueOf(w.pale));
-        int[][] states = {{android.R.attr.state_checked}, {}};
-        ColorStateList colors = new ColorStateList(states, new int[]{w.blue, w.muted});
-        navigation.setItemIconTintList(colors);
-        navigation.setItemTextColor(colors);
-        navigation.setOnItemSelectedListener(item -> {
-            select.accept(item.getOrder());
-            // SalesUi checks the resulting route (and may refuse to navigate during a write).
-            return false;
-        });
-        navigation.setOnItemReselectedListener(item -> select.accept(item.getOrder()));
-        LinearLayout.LayoutParams lp = rail
-                ? new LinearLayout.LayoutParams(w.dp(96), MATCH)
-                : new LinearLayout.LayoutParams(MATCH, WRAP);
-        if (rail) {
-            lp.setMargins(0, w.dp(8), 0, w.dp(8));
-            lp.setMarginStart(w.dp(8));
-            root.addView(navigation, 0, lp);
-        } else {
-            int side = w.dp(compactLabels ? 4 : 12);
-            lp.setMargins(side, w.dp(4), side, w.dp(6));
-            page.addView(navigation, lp);
-        }
     }
 
     private void updateNavigationVisibility() {

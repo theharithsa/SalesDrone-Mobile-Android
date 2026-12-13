@@ -670,14 +670,14 @@ final class WorkspaceReports {
                 if (!objs(p, "priority").isEmpty()) screen.section("Priority leads");
                 for (var lead : objs(p, "priority")) {
                     String id = first(lead, "leadId", "id");
-                    screen.row(first(lead, "name", "company"), join(s(lead, "band"), "Score " + s(lead, "score")),
+                    screen.leadRow(id, s(lead, "avatarId"), first(lead, "name", "company"), join(s(lead, "band"), "Score " + s(lead, "score")),
                             () -> screen.host.jump("lead", id));
                 }
             }
             screen.section("Upcoming follow-ups");
             if (objs(p, "tasks").isEmpty()) screen.detail("No pending follow-ups.");
             for (var task : objs(p, "tasks"))
-                screen.row(first(task, "title", "name"), join(s(task, "leadName"), date(task, "dueAt")),
+                screen.leadRow(s(task, "leadId"), s(task, "avatarId"), first(task, "title", "name"), join(s(task, "leadName"), date(task, "dueAt")),
                         () -> screen.host.jump("task", s(task, "id")));
         });
     }
@@ -867,7 +867,8 @@ final class WorkspaceReports {
                 "No recent activity.",
                 a -> {
                     JSONObject l = obj(a, "lead");
-                    screen.row(
+                    screen.leadRow(
+                            s(l, "id"), s(l, "avatarId"),
                             first(a, "notes", "title", "type"),
                             join(s(l, "name"), date(a, "createdAt")),
                             l.length() == 0 ? null : () -> screen.host.jump("lead", s(l, "id")));
