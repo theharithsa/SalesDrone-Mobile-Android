@@ -194,6 +194,7 @@ public final class ReminderPush extends FirebaseMessagingService {
                 || !owner.equals(uid())
                 || !enabled(this)
                 || !message.getData().containsKey("deliveryId")) return;
+        ((SalesDroneApplication) getApplication()).liveSession().api().invalidateReads();
         channel(this);
         Intent open =
                 new Intent(this, MainActivity.class)

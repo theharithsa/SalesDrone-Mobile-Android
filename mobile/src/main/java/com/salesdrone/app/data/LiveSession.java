@@ -48,6 +48,7 @@ public final class LiveSession {
     private final String webClientId;
     private final FirebaseAuth auth;
     private final FirebaseAppCheck check;
+    private SalesDroneApi client;
 
     public LiveSession(Context context) {
         this.context = context.getApplicationContext();
@@ -111,6 +112,9 @@ public final class LiveSession {
         }
         FirebaseAuth.AuthStateListener listener = source -> {
             FirebaseUser user = source.getCurrentUser();
+            synchronized (LiveSession.this) {
+                if (client != null && !client.isCurrent()) forgetClient();
+            }
             observer.accept(user == null ? null : user.getEmail());
         };
         auth.addAuthStateListener(listener);
@@ -141,6 +145,7 @@ public final class LiveSession {
             return;
         }
         long epoch = GENERATION.incrementAndGet();
+        forgetClient();
         CancellationSignal signal = new CancellationSignal();
         pendingCredential = signal;
         Telemetry.Login login = Telemetry.beginLogin();
@@ -207,6 +212,7 @@ public final class LiveSession {
 
     public void signOut() {
         GENERATION.incrementAndGet();
+        forgetClient();
         if (pendingCredential != null) {
             pendingCredential.cancel();
             pendingCredential = null;
@@ -221,11 +227,17 @@ public final class LiveSession {
     }
 
     private void loadProfile(String uid, Result<JSONObject> result) {
-        api().profile(new Result<>() {
+        SalesDroneApi bound = api();
+        bound.profile(new Result<>() {
             @Override public void success(JSONObject profile) {
                 JSONObject identity = profile.optJSONObject("identity");
-                if (identity == null || !uid.equals(identity.optString("uid"))) result.failure(changed());
-                else result.success(profile);
+                if (identity == null || !uid.equals(identity.optString("uid")) || !bound.isCurrent()) {
+                    bound.revoke();
+                    result.failure(changed());
+                } else {
+                    bound.verified(profile);
+                    result.success(profile);
+                }
             }
 
             @Override public void failure(ApiError error) { result.failure(error); }
@@ -242,11 +254,18 @@ public final class LiveSession {
         });
     }
 
-    public SalesDroneApi api() {
+    private synchronized void forgetClient() {
+        if (client != null) client.revoke();
+        client = null;
+    }
+
+    public synchronized SalesDroneApi api() {
+        if (client != null && client.isCurrent()) return client;
+        forgetClient();
         long epoch = GENERATION.get();
         FirebaseUser user = configured() ? auth.getCurrentUser() : null;
         String uid = user == null ? null : user.getUid();
-        return new SalesDroneApi(configured() ? projectId : "unconfigured", new SalesDroneApi.Authorization() {
+        client = new SalesDroneApi(configured() ? projectId : "unconfigured", new SalesDroneApi.Authorization() {
             @Override public boolean current() {
                 FirebaseUser current = configured() ? auth.getCurrentUser() : null;
                 return current != null && current.getUid().equals(uid) && GENERATION.get() == epoch;
@@ -275,6 +294,7 @@ public final class LiveSession {
                 }
             }
         });
+        return client;
     }
 
     static ApiError changed() {

@@ -38,6 +38,20 @@ Light mode uses a pure white background from launch through workspace settings. 
 
 The regular app processes selected share text and requests no SMS or call-log permissions. An optional internal debug build can review recent call metadata for one selected lead after the rep grants access. It requires `-PsalesdroneEnterpriseCalls=true` at build time and an authenticated workspace session. Release variants omit call-log permission. Google Play reviews eligibility for enterprise call-log access separately. [Google Play permission policy](https://support.google.com/googleplay/android-developer/answer/10208820?hl=en)
 
+## Live workspace cache
+
+Android shares a memory cache across screens for one verified sign-in. It holds up to 2 MiB of JSON and at most 24 entries. Repeated requests for the same page share a network call. Each caller receives its own JSON objects.
+
+| Eligible request | Reuse window |
+| --- | --- |
+| Unfiltered first page of Leads, Companies or accessible Tasks | 15 seconds |
+| Today dashboard | 30 seconds |
+| Workspace field options | 45 seconds |
+
+Returning from a read-only tool keeps the loaded lists. The windows above apply when a screen requests data again. A save, an uncertain write result, or an incoming reminder invalidates the shared reads. **Refresh** on Today bypasses them. Signing out discards the account cache. Searches, later pages, individual records, files, inbox, credentials and profile checks are excluded. Review and demo workspaces keep their existing storage rules.
+
+While the main activity is visible, Android checks membership and the optional `workspaceRevision` from `GET /api/v1/me?includeCacheRevision=1` once a minute. A change refreshes the visible workspace and invalidates old lists. Forms defer refresh until the user leaves the editor. Servers without the revision and direct database maintenance use a five-minute fallback after a successful check. Refresh requires connectivity. No background polling or persistent live CRM cache is added.
+
 ## Release build
 
 The `mobile` release uses R8 full mode with code and resource shrinking. The Android App Bundle contains the optimization metadata and mapping file Google Play uses for analysis and crash deobfuscation. To compare bundles locally, run Google’s Android CLI with `android analyze --analysis=optimization -f json path/to/release.aab`. [Google Play’s DEX metrics](https://developer.android.com/google/play/vitals/code-optimization)
