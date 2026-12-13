@@ -1,0 +1,3 @@
+Your Google profile photo now appears in the header, Settings and Profile.
+
+Today now shows your workspace pipeline, open reminders, calls, lead scores and a 14-day activity chart. When insights are enabled, open the lead or reminder directly from a suggestion.
