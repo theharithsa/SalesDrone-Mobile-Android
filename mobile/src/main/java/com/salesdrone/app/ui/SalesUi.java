@@ -45,6 +45,7 @@ public final class SalesUi {
         WorkspaceApi workspaceApi();
         void loadProfilePhoto(JSONObject identity, Consumer<android.graphics.Bitmap> display);
         void restore(Result<JSONObject> callback);
+        default void revalidate(Result<JSONObject> callback) { restore(callback); }
         void signIn(Result<JSONObject> callback);
         void acceptInvitation(String id, Result<JSONObject> callback);
         void startDemo(Result<JSONObject> callback);
@@ -64,6 +65,12 @@ public final class SalesUi {
     private enum Route { SIGN, ROOT, TOOLS, INBOX, COMPANIES, COMPANY_LEADS, DETAIL, FORM, PICK, WORKSPACE, LEAD_EDIT, TASK_EDIT }
     private static final String[] TABS = {"Today", "Leads", "Review", "Tasks"};
     private static final long DASHBOARD_FRESH_MS = Duration.ofMinutes(5).toMillis();
+    private static final long CHECK_MS = Duration.ofMinutes(1).toMillis();
+    private long seenVersion, checkedAt, refreshedAt;
+    private boolean checking;
+    private int fieldsStamp;
+    private final Runnable check = this::checkWorkspace;
+    private final java.util.function.LongSupplier clock;
     private final Activity activity;
     private final Host host;
     private final Widgets w;
@@ -137,6 +144,11 @@ public final class SalesUi {
     }
 
     public SalesUi(Activity activity, Host host) {
+        this(activity, host, SystemClock::elapsedRealtime);
+    }
+
+    SalesUi(Activity activity, Host host, java.util.function.LongSupplier clock) {
+        this.clock = clock;
         this.activity = activity;
         this.host = host;
         w = new Widgets(activity);
@@ -155,10 +167,83 @@ public final class SalesUi {
     }
     public void setForeground(boolean value) {
         foreground = value;
+        main.removeCallbacks(check);
         if (foreground) {
-            loadDashboardIfNeeded();
+            checkWorkspace();
+            if (!checking) loadDashboardIfNeeded();
             reportVisibleScreen();
         }
+    }
+
+    private boolean liveWorkspace() {
+        return profile != null && !host.isDemo() && !host.isReview();
+    }
+
+    private void scheduleCheck() {
+        main.removeCallbacks(check);
+        if (foreground && liveWorkspace() && !checking)
+            main.postDelayed(check, Math.max(0, checkInterval() - (clock.getAsLong() - checkedAt)));
+    }
+
+    private long checkInterval() {
+        return s(profile, "workspaceRevision").isEmpty() ? DASHBOARD_FRESH_MS : CHECK_MS;
+    }
+
+    /** Check membership and the small change token only while the main activity is visible. */
+    private void checkWorkspace() {
+        if (!foreground || !liveWorkspace() || checking) return;
+        if (clock.getAsLong() - checkedAt < checkInterval()) {
+            refreshVisible();
+            scheduleCheck();
+            return;
+        }
+        checking = true;
+        host.revalidate(result(next -> {
+            checking = false;
+            checkedAt = clock.getAsLong();
+            if (next == null || !api().sameAccess(profile)) {
+                signOut(false);
+                toast("Workspace access changed. Sign in again to continue.");
+                return;
+            }
+            profile = next;
+            // Time-based totals and maintenance outside API transactions still need a bounded refresh.
+            if (checkedAt - refreshedAt >= DASHBOARD_FRESH_MS) api().invalidateReads();
+            refreshVisible();
+            scheduleCheck();
+        }, failure -> {
+            checking = false;
+            checkedAt = clock.getAsLong();
+            if (failure.status == 401 || failure.status == 403) {
+                signOut(false);
+                toast(message(failure));
+                return;
+            }
+            scheduleCheck();
+        }));
+    }
+
+    private boolean canRefresh() {
+        return !busy && (route == Route.ROOT || route == Route.COMPANIES
+                || route == Route.COMPANY_LEADS || route == Route.DETAIL);
+    }
+
+    private void refreshVisible() {
+        if (!foreground || !canRefresh() || seenVersion == api().dataVersion()) return;
+        rememberOffset();
+        resetWorkspaceReads();
+        if (route == Route.DETAIL) openLead(leadId, leadPanel);
+        else enter();
+    }
+
+    private void resetWorkspaceReads() {
+        seenVersion = api().dataVersion();
+        refreshedAt = clock.getAsLong();
+        resetLeadLists();
+        fieldsStamp++;
+        fieldsLoading = false;
+        fields = null;
+        if (cap("leads:read")) fetchFields();
     }
     public void saveState(Bundle b) {
         b.putInt("sales-tab", tab);
@@ -288,6 +373,9 @@ public final class SalesUi {
                         return;
                     }
                     profile = p;
+                    seenVersion = api().dataVersion();
+                    checkedAt = refreshedAt = clock.getAsLong();
+                    scheduleCheck();
                     JSONObject identity = p.optJSONObject("identity");
                     avatar = new AccountAvatar(s(identity, "name"));
                     host.loadProfilePhoto(identity, avatar::setPhoto);
@@ -309,11 +397,16 @@ public final class SalesUi {
                 }));
     }
     private void signOut() {
+        signOut(true);
+    }
+    private void signOut(boolean clearReceipt) {
+        main.removeCallbacks(check);
+        checking = false;
         welcome.reset();
         inbox.reset();
         detailReturn = Route.ROOT;
         epoch++;
-        writes.edit().remove(scope()).apply();
+        if (clearReceipt) writes.edit().remove(scope()).apply();
         host.signOut();
         workspaceSettings.reset();
         companies.reset();
@@ -340,6 +433,7 @@ public final class SalesUi {
         draw();
     }
     private void enter() {
+        if (liveWorkspace() && canRefresh() && seenVersion != api().dataVersion()) resetWorkspaceReads();
         draw();
         if (route == Route.COMPANIES || route == Route.COMPANY_LEADS) {
             Page page = route == Route.COMPANIES ? companies : companyMembers;
@@ -872,15 +966,13 @@ public final class SalesUi {
     public void returnedFromTool(String action, String id) {
         lastReportedScreen = null;
         if (profile == null) return;
-        invalidateDashboard();
-        leads.reset();
-        tasks.reset();
-        companies.reset();
-        companyMembers.reset();
-        fields = null;
-        if (cap("leads:read")) fetchFields();
+        boolean changed = !liveWorkspace() || seenVersion != api().dataVersion();
+        if (changed) resetWorkspaceReads();
         if ("archived".equals(action)) { lead=null; showTab(1); return; }
-        if (route == Route.DETAIL && (action == null || action.isEmpty())) { openLead(leadId, leadPanel); return; }
+        if (route == Route.DETAIL && (action == null || action.isEmpty())) {
+            if (changed) openLead(leadId, leadPanel);
+            return;
+        }
         if ("lead".equals(action) && cap("leads:read")) { openLead(id); return; }
         if ("newLead".equals(action) && cap("leads:create")) { showTab(1); openLeadEdit(null); return; }
         if ("tasks".equals(action) || "task".equals(action)) {
@@ -905,7 +997,7 @@ public final class SalesUi {
         if (route != Route.ROOT || tab != 0 || !cap("leads:read") || dashboardLoading) return;
         if (!dashboardError.isEmpty()) return;
         if (dashboard == null || !displayZone().equals(dashboardZone)
-                || SystemClock.elapsedRealtime() - dashboardLoadedAt >= DASHBOARD_FRESH_MS) loadDashboard();
+                || clock.getAsLong() - dashboardLoadedAt >= DASHBOARD_FRESH_MS) loadDashboard();
     }
 
     private void loadDashboard() {
@@ -920,7 +1012,7 @@ public final class SalesUi {
         client.dashboard(result(snapshot -> {
             if (stamp != dashboardStamp) return;
             dashboardLoading = false;
-            dashboardLoadedAt = SystemClock.elapsedRealtime();
+            dashboardLoadedAt = clock.getAsLong();
             dashboard = new WorkspaceInsights(w, snapshot, host.isDemo(), canReadScore(),
                     client::dashboardInsights, this::openInsightRecord);
             if (tab == 0) redrawRoot();
@@ -958,7 +1050,12 @@ public final class SalesUi {
             refresh.setGravity(Gravity.CENTER);
             refresh.setMinimumHeight(w.dp(48));
             w.pad(refresh, 8, 0, 4, 0);
-            w.clickable(refresh, w.paper, 12, false, this::loadDashboard);
+            w.clickable(refresh, w.paper, 12, false, () -> {
+                if (liveWorkspace()) {
+                    api().invalidateReads();
+                    refreshVisible();
+                } else loadDashboard();
+            });
             header.addView(refresh);
         }
         add(header, 8);
@@ -1697,9 +1794,11 @@ public final class SalesUi {
         if (fields != null || fieldsLoading)
             return;
         fieldsLoading = true;
+        int stamp = ++fieldsStamp;
         api().fieldOptions(result(
                 x
                 -> {
+                    if (stamp != fieldsStamp) return;
                     fields = x;
                     fieldsLoading = false;
                     if (route == Route.COMPANIES || route == Route.COMPANY_LEADS) { enter(); return; }
@@ -1707,6 +1806,7 @@ public final class SalesUi {
                         draw();
                 },
                 ex -> {
+                    if (stamp != fieldsStamp) return;
                     fieldsLoading = false;
                     if (route == Route.COMPANIES || route == Route.COMPANY_LEADS) {
                         error = message(ex);

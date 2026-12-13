@@ -1,0 +1,1 @@
+SalesDrone now reuses recent workspace data when you switch screens. Saves refresh the app immediately. While you’re using the main screen, SalesDrone checks for changes from other devices every minute. Tap Refresh on Today to check sooner.

@@ -43,6 +43,16 @@ public final class SalesDroneApi implements WorkspaceApi {
     }
     private final LocalTransport local;
     private final java.util.function.BooleanSupplier current;
+    private final WorkspaceReadCache cache = new WorkspaceReadCache();
+
+    boolean isCurrent() { return current.getAsBoolean(); }
+    void verified(JSONObject profile) { cache.verified(profile); }
+    void revoke() { cache.revoke(); }
+    @Override public long dataVersion() { return local == null ? cache.generation() : -1; }
+    @Override public void invalidateReads() { cache.invalidate(); }
+    @Override public boolean sameAccess(JSONObject profile) {
+        return local != null || (isCurrent() && cache.matches(profile));
+    }
 
     SalesDroneApi(java.util.function.BooleanSupplier current, LocalTransport local) {
         this.base = Uri.parse("review://local");
@@ -80,7 +90,9 @@ public final class SalesDroneApi implements WorkspaceApi {
     }
 
     void profile(Result<JSONObject> result) {
-        request("GET", path("me"), null, null, result);
+        Uri.Builder route = path("me");
+        if (local == null) query(route, "includeCacheRevision", "1");
+        request("GET", route, null, null, result);
     }
 
     @Override public void dashboard(Result<JSONObject> result) {
@@ -229,9 +241,52 @@ public final class SalesDroneApi implements WorkspaceApi {
     }
 
     private void request(String method, Uri.Builder route, JSONObject json, String key, Result<JSONObject> result) {
+        if (local == null && route != null && method.equals("GET") && json == null && key == null && cache.enabled()) {
+            Uri uri = route.build();
+            long ttl = WorkspaceReadCache.lifetime(uri);
+            if (ttl > 0) {
+                cachedRead(uri, ttl, result, true);
+                return;
+            }
+        }
         byte[] bytes = json == null ? null : json.toString().getBytes(StandardCharsets.UTF_8);
         exchange(method, route, bytes, "application/json; charset=utf-8", key,
                 data -> new JSONObject(new String(data, StandardCharsets.UTF_8)), result);
+    }
+
+    private void cachedRead(Uri uri, long ttl, Result<JSONObject> result, boolean retry) {
+        long stamp = cache.generation();
+        NETWORK.execute(() -> {
+            try {
+                if (!isCurrent()) throw LiveSession.changed();
+                JSONObject response = cache.read(uri, ttl, stamp, () ->
+                        remote("GET", uri.toString(), null, "application/json; charset=utf-8", null, data -> data));
+                MAIN.post(() -> {
+                    if (!isCurrent()) result.failure(LiveSession.changed());
+                    else if (stamp == cache.generation()) result.success(response);
+                    else retryRead(uri, ttl, result, retry);
+                });
+            } catch (ApiError error) {
+                MAIN.post(() -> {
+                    if (!isCurrent()) result.failure(LiveSession.changed());
+                    else if ("WORKSPACE_CHANGED".equals(error.code)) retryRead(uri, ttl, result, retry);
+                    else {
+                        invalidateOnError(error);
+                        result.failure(error);
+                    }
+                });
+            }
+        });
+    }
+
+    private void retryRead(Uri uri, long ttl, Result<JSONObject> result, boolean retry) {
+        if (retry && cache.enabled()) cachedRead(uri, ttl, result, false);
+        else result.failure(WorkspaceReadCache.changed());
+    }
+
+    private void invalidateOnError(ApiError error) {
+        if (error.status == 401 || error.status == 403) cache.revoke();
+        else if (error.status == 404 || error.status == 409) cache.invalidate();
     }
 
     public void fileContent(String leadId, String attachmentId, byte[] upload, Result<byte[]> result) {
@@ -247,33 +302,48 @@ public final class SalesDroneApi implements WorkspaceApi {
             MAIN.post(() -> result.failure(new ApiError(400, "INVALID_ROUTE", "This record has an invalid identifier.")));
             return;
         }
-        String url = route.build().toString();
+        Uri uri = route.build();
+        String name = uri.getPath();
+        boolean write = local == null && !method.equals("GET")
+                && !"/api/v1/dashboard/insights".equals(name)
+                && !"/api/v1/devices".equals(name) && !name.startsWith("/api/v1/devices/")
+                && !name.startsWith("/api/v1/notifications/");
         NETWORK.execute(() -> {
             try {
                 T response;
                 if (!current.getAsBoolean()) throw LiveSession.changed();
                 if (local != null) {
-                    try { response = decoder.read(local.request(method, route.build(), bytes, contentType, key)); }
+                    try { response = decoder.read(local.request(method, uri, bytes, contentType, key)); }
                     catch (JSONException malformed) { throw new ApiError(0, "REVIEW_RESPONSE", "Could not read the local workspace response."); }
                 } else {
-                    String[] tokens = tokensForRequest(false);
-                    try {
-                        response = send(method, url, bytes, contentType, key, tokens, decoder);
-                    } catch (ApiError err) {
-                        if (!(err.status == 401 && err.code.equals("UNAUTHENTICATED")) &&
-                                !(err.status == 403 && err.code.equals("APP_CHECK"))) throw err;
-                        response = send(method, url, bytes, contentType, key, tokensForRequest(true), decoder);
-                    }
+                    response = remote(method, uri.toString(), bytes, contentType, key, decoder);
                 }
                 T value = response;
                 MAIN.post(() -> {
+                    if (write) cache.invalidate();
                     if (current.getAsBoolean()) result.success(value);
                     else result.failure(LiveSession.changed());
                 });
             } catch (ApiError error) {
-                MAIN.post(() -> result.failure(current.getAsBoolean() ? error : LiveSession.changed()));
+                MAIN.post(() -> {
+                    // A timeout after sending a mutation may still mean the server committed it.
+                    if (write) cache.invalidate();
+                    invalidateOnError(error);
+                    result.failure(current.getAsBoolean() ? error : LiveSession.changed());
+                });
             }
         });
+    }
+
+    private <T> T remote(String method, String url, byte[] bytes, String contentType, String key,
+            Decoder<T> decoder) throws ApiError {
+        try {
+            return send(method, url, bytes, contentType, key, tokensForRequest(false), decoder);
+        } catch (ApiError err) {
+            if (!(err.status == 401 && err.code.equals("UNAUTHENTICATED")) &&
+                    !(err.status == 403 && err.code.equals("APP_CHECK"))) throw err;
+            return send(method, url, bytes, contentType, key, tokensForRequest(true), decoder);
+        }
     }
 
     private String[] tokensForRequest(boolean refresh) throws ApiError {

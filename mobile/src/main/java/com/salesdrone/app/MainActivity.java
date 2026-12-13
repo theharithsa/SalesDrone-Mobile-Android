@@ -172,6 +172,10 @@ public final class MainActivity extends Activity implements SalesUi.Host {
         if (!isDemo() && !isReview()) live.loadProfilePhoto(identity, display);
     }
     @Override
+    public void revalidate(Result<JSONObject> result) {
+        live.restore(result);
+    }
+    @Override
     public void restore(Result<JSONObject> result) {
         if (isReview()) review.profile(identifiedResult(result));
         else if (isDemo())

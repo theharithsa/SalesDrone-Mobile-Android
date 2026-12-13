@@ -33,6 +33,74 @@ public class LeadAccessTest {
         exerciseRecheck(true);
     }
 
+    @Test @SuppressWarnings("unchecked")
+    public void readOnlyReturnAndUnchangedProfileKeepPagesButChangesAndRefreshReloadToday() throws Exception {
+        var now = new java.util.concurrent.atomic.AtomicLong(0);
+        var version = new java.util.concurrent.atomic.AtomicLong(1);
+        AtomicInteger snapshots = new AtomicInteger(), checks = new AtomicInteger(), lists = new AtomicInteger();
+        JSONObject profile = new JSONObject().put("identity", new JSONObject().put("uid", "cache-test"))
+                .put("workspaceRevision", "fixture")
+                .put("member", new JSONObject().put("active", true)
+                        .put("capabilities", new JSONArray().put("leads:read")));
+        WorkspaceApi api = (WorkspaceApi) Proxy.newProxyInstance(WorkspaceApi.class.getClassLoader(),
+                new Class[]{WorkspaceApi.class}, (self, method, args) -> {
+                    switch (method.getName()) {
+                        case "dataVersion" -> { return version.get(); }
+                        case "invalidateReads" -> { version.incrementAndGet(); return null; }
+                        case "sameAccess" -> { return true; }
+                        case "dashboard" -> snapshots.incrementAndGet();
+                        case "leads", "tasks" -> lists.incrementAndGet();
+                    }
+                    ((Result<JSONObject>) args[args.length - 1]).success(new JSONObject());
+                    return null;
+                });
+        SalesUi.Host host = (SalesUi.Host) Proxy.newProxyInstance(SalesUi.Host.class.getClassLoader(),
+                new Class[]{SalesUi.Host.class}, (self, method, args) -> {
+                    switch (method.getName()) {
+                        case "workspaceApi" -> { return api; }
+                        case "restore" -> ((Result<JSONObject>) args[0]).success(profile);
+                        case "revalidate" -> {
+                            if (checks.incrementAndGet() == 2) version.incrementAndGet();
+                            ((Result<JSONObject>) args[0]).success(profile);
+                        }
+                    }
+                    return method.getReturnType() == boolean.class ? false : null;
+                });
+        Activity activity = runner.startActivitySync(new Intent(runner.getTargetContext(), MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        AtomicReference<SalesUi> ui = new AtomicReference<>();
+        try {
+            runner.waitForIdleSync();
+            runner.runOnMainSync(() -> {
+                ui.set(new SalesUi(activity, host, now::get));
+                ui.get().start();
+                ui.get().setForeground(true);
+            });
+            runner.waitForIdleSync();
+            runner.runOnMainSync(() -> ui.get().returnedFromTool("", ""));
+            runner.waitForIdleSync();
+            assertEquals(0, checks.get());
+            for (int i = 1; i <= 2; i++) {
+                runner.runOnMainSync(() -> ui.get().setForeground(false));
+                now.addAndGet(60_000);
+                assertEquals(i - 1, checks.get());
+                runner.runOnMainSync(() -> ui.get().setForeground(true));
+                runner.waitForIdleSync();
+                assertEquals(i, checks.get());
+                assertEquals(i, snapshots.get());
+                assertEquals(i * 2, lists.get());
+            }
+            click(activity, "Refresh");
+            assertEquals(3, snapshots.get());
+            assertEquals(6, lists.get());
+        } finally {
+            runner.runOnMainSync(() -> {
+                if (ui.get() != null) ui.get().setForeground(false);
+                activity.finish();
+            });
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private void exerciseRecheck(boolean keepParent) throws Exception {
         JSONObject lead = new JSONObject().put("id", "scope-fixture").put("name", NAME).put("phone", PHONE);
@@ -43,6 +111,7 @@ public class LeadAccessTest {
         AtomicReference<Result<JSONObject>> recheck = new AtomicReference<>();
         AtomicInteger parentReads = new AtomicInteger(), relatedReads = new AtomicInteger();
         WorkspaceApi api = (WorkspaceApi) Proxy.newProxyInstance(WorkspaceApi.class.getClassLoader(), new Class[]{WorkspaceApi.class}, (self, method, args) -> {
+            if (method.getName().equals("dataVersion")) return 1L;
             Result<JSONObject> callback = (Result<JSONObject>) args[args.length - 1];
             switch (method.getName()) {
                 case "leads" -> callback.success(page);

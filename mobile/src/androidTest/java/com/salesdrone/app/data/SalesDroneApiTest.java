@@ -247,6 +247,127 @@ public class SalesDroneApiTest {
         assertNotNull(sent.getRequestProperty("X-Firebase-AppCheck"));
     }
 
+    private static JSONObject membership(String user, int version, String revision) throws Exception {
+        return new JSONObject().put("identity", new JSONObject().put("uid", user))
+                .put("member", new JSONObject().put("version", version).put("scope", "assigned")
+                        .put("active", true).put("accessPolicyVersion", 1))
+                .put("workspaceRevision", revision);
+    }
+
+    @Test public void tenReadsUseOneRequestAndEditsCannotChangeCachedJson() throws Exception {
+        api.verified(membership("user", 1, "a"));
+        replies.add(new Reply(200, "{\"items\":[{\"name\":\"original\"}]}", null));
+        Operation list = r -> api.leads("name", "", null, r);
+        call(list).getJSONArray("items").getJSONObject(0).put("name", "edited");
+        for (int i = 0; i < 9; i++)
+            assertEquals("original", call(list).getJSONArray("items").getJSONObject(0).getString("name"));
+        assertEquals(1, requests.size());
+        assertEquals(1, auth.refreshes.size());
+        ok(); call(api::dashboardInsights);
+        call(list);
+        assertEquals(2, requests.size());
+        ok(); call(r -> api.addActivity("abc", new JSONObject(), "save", r));
+        ok(); call(list);
+        assertEquals(4, requests.size());
+        api.invalidateReads();
+        ok(); call(list);
+        assertEquals(5, requests.size());
+    }
+
+    @Test public void profileChecksAndAccessChangesCannotReturnAnOldSnapshot() throws Exception {
+        api.verified(membership("user", 1, "a"));
+        ok(); call(api::dashboard);
+        ok(); call(api::profile);
+        assertEquals("includeCacheRevision=1", requests.get(1).getURL().getQuery());
+        api.verified(membership("user", 1, "a"));
+        call(api::dashboard);
+        assertEquals(2, requests.size());
+        api.verified(membership("user", 1, "b"));
+        ok(); call(api::dashboard);
+        api.verified(membership("user", 2, "b"));
+        assertFalse(api.sameAccess(membership("user", 1, "b")));
+        ok(); call(api::dashboard);
+        api.verified(membership("other", 2, "b"));
+        ok(); call(api::dashboard);
+        assertEquals(5, requests.size());
+        auth.active = false;
+        assertEquals("SESSION_CHANGED", expectError(api::dashboard).code);
+        assertEquals(5, requests.size());
+    }
+
+    @Test public void deniedMalformedAndAmbiguousCallsNeverPoisonTheNextRead() throws Exception {
+        api.verified(membership("user", 1, "a"));
+        replies.add(new Reply(200, "bad-json", null));
+        assertEquals("INVALID_RESPONSE", expectError(api::dashboard).code);
+        ok(); call(api::dashboard);
+        error(0, "TIMEOUT");
+        assertEquals("NETWORK_ERROR", expectError(r -> api.createTask(new JSONObject(), "save", r)).code);
+        ok(); call(api::dashboard);
+        error(403, "DENIED");
+        assertEquals(403, expectError(r -> api.lead("hidden", r)).status);
+        ok(); call(api::dashboard);
+        ok(); call(api::dashboard);
+        assertEquals(7, requests.size());
+    }
+
+    @Test public void searchesCursorsDetailsAndInboxAreAlwaysFresh() throws Exception {
+        api.verified(membership("user", 1, "a"));
+        for (int i = 0; i < 2; i++) {
+            ok(); call(r -> api.leads("name", "query", null, r));
+            ok(); call(r -> api.tasks("next", r));
+            ok(); call(r -> api.companies("query", null, r));
+            ok(); call(r -> api.lead("lead", r));
+            ok(); call(r -> api.notifications(null, r));
+        }
+        assertEquals(10, requests.size());
+    }
+
+    @Test public void concurrentReadsShareOneRequestAndRejectThePreWriteResult() throws Exception {
+        api.verified(membership("user", 1, "a"));
+        CountDownLatch started = new CountDownLatch(1), resume = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(2);
+        List<JSONObject> results = new ArrayList<>();
+        replies.add(new Reply(200, "{\"old\":true}", () -> {
+            started.countDown();
+            try { resume.await(5, TimeUnit.SECONDS); }
+            catch (InterruptedException e) { Thread.currentThread().interrupt(); }
+        }));
+        Result<JSONObject> callback = new Result<>() {
+            public void success(JSONObject value) { results.add(value); done.countDown(); }
+            public void failure(ApiError error) { done.countDown(); }
+        };
+        api.dashboard(callback);
+        assertTrue(started.await(5, TimeUnit.SECONDS));
+        api.dashboard(callback);
+        ok(); call(r -> api.updateLead("abc", new JSONObject(), "save", r));
+        replies.add(new Reply(200, "{\"new\":true}", null));
+        resume.countDown();
+        assertTrue(done.await(5, TimeUnit.SECONDS));
+        assertEquals(2, results.size());
+        for (JSONObject result : results) assertTrue(result.getBoolean("new"));
+        assertTrue(call(api::dashboard).getBoolean("new"));
+        assertEquals(3, requests.size());
+    }
+
+    @Test public void cacheExpiresAndSkipsOversizeBodies() throws Exception {
+        java.util.concurrent.atomic.AtomicLong time = new java.util.concurrent.atomic.AtomicLong(100);
+        WorkspaceReadCache cache = new WorkspaceReadCache(time::get);
+        cache.verified(membership("user", 1, "a"));
+        Uri url = Uri.parse("https://example.test/api/v1/companies");
+        long stamp = cache.generation(), ttl = WorkspaceReadCache.lifetime(url);
+        int[] loads = {0};
+        WorkspaceReadCache.Loader load = () -> ("{\"n\":" + (++loads[0]) + "}").getBytes(StandardCharsets.UTF_8);
+        assertEquals(1, cache.read(url, ttl, stamp, load).getInt("n"));
+        time.addAndGet(14_999);
+        assertEquals(1, cache.read(url, ttl, stamp, load).getInt("n"));
+        time.incrementAndGet();
+        assertEquals(2, cache.read(url, ttl, stamp, load).getInt("n"));
+        Uri dashboard = Uri.parse("https://example.test/api/v1/dashboard");
+        byte[] huge = ("{\"value\":\"" + "x".repeat(2 * 1024 * 1024) + "\"}").getBytes(StandardCharsets.UTF_8);
+        cache.read(dashboard, 30_000, stamp, () -> huge);
+        assertEquals(3, cache.read(dashboard, 30_000, stamp, load).getInt("n"));
+    }
+
     private void ok() { replies.add(new Reply(200, "{\"ok\":true}", null)); }
 
     private void error(int status, String code) {
