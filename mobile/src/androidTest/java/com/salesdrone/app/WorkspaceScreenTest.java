@@ -53,6 +53,48 @@ public class WorkspaceScreenTest {
     }
 
     @Test
+    public void leadActionsAreAlignedAndModalBackKeepsTheLead() {
+        screen = runner.startActivitySync(new Intent(context, MainActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        String pkg = context.getPackageName();
+        UiObject2 leads = device.wait(Until.findObject(By.res(pkg, "nav_leads")), 15000);
+        assertNotNull(leads);
+        device.waitForIdle();
+        android.graphics.Rect first = null;
+        for (String id : new String[] {"today", "leads", "emails", "tasks", "settings"}) {
+            UiObject2 button = device.findObject(By.res(pkg, "nav_" + id));
+            assertNotNull(id, button);
+            assertNotNull(button.getContentDescription());
+            assertTrue(android.text.TextUtils.isEmpty(button.getText()));
+            android.graphics.Rect bounds = button.getVisibleBounds();
+            if (first == null) first = bounds;
+            assertTrue(Math.abs(bounds.width() - first.width()) <= 1);
+            assertTrue(Math.abs(bounds.height() - first.height()) <= 1);
+        }
+        leads.click();
+        UiObject2 lead = device.wait(Until.findObject(By.text("Anika Rao")), 10000);
+        assertNotNull(lead);
+        lead.click();
+        assertTrue(device.wait(Until.hasObject(By.desc("Lead Activity").selected(true)), 8000));
+        device.waitForIdle();
+        first = null;
+        for (String title : new String[] {"Call", "Email", "Note", "Task"}) {
+            UiObject2 action = device.findObject(By.desc(title));
+            assertNotNull(title, action);
+            android.graphics.Rect bounds = action.getVisibleBounds();
+            if (first == null) first = bounds;
+            assertTrue(Math.abs(bounds.width() - first.width()) <= 1);
+            assertEquals(first.height(), bounds.height());
+        }
+        device.findObject(By.desc("Note")).click();
+        assertTrue(device.wait(Until.hasObject(By.desc("Save note")), 5000));
+        device.pressBack();
+        assertTrue(device.wait(Until.hasObject(By.desc("Lead Activity").selected(true)), 5000));
+        assertTrue(device.hasObject(By.text("Anika Rao")));
+        assertFalse(device.hasObject(By.clazz("android.webkit.WebView")));
+    }
+
+    @Test
     public void worksheetLoadsPartialFieldConfigurationAndBackClosesTheFilter() {
         open("worksheet");
         assertTrue(device.wait(Until.hasObject(By.text("Lead worksheet")), 15000));
@@ -98,7 +140,7 @@ public class WorkspaceScreenTest {
                                 (android.graphics.drawable.ColorDrawable)
                                         content.getChildAt(0).getBackground();
                         assertEquals(
-                                dark ? 0xff121b27 : android.graphics.Color.WHITE,
+                                dark ? 0xff11151d : android.graphics.Color.WHITE,
                                 surface.getColor());
                         screen.finish();
                     });

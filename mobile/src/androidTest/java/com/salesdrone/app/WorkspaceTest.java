@@ -40,6 +40,40 @@ public class WorkspaceTest {
         return response[0];
     }
 
+    @Test public void leadIconIsPartOfTheVersionedRecordAndResetIsExplicit() throws Exception {
+        Context c = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        String file = "qa-icons-" + UUID.randomUUID();
+        try {
+            DemoWorkspace ws = new DemoWorkspace(c, c.getSharedPreferences(file, Context.MODE_PRIVATE));
+            JSONObject before = request(r -> ws.lead("anika", r));
+            assertTrue(before.has("avatarId") && before.isNull("avatarId"));
+            int version = before.getInt("version");
+            JSONObject set = new JSONObject().put("avatarId", "sd-04").put("expectedVersion", version);
+            String key = UUID.randomUUID().toString();
+            JSONObject saved = request(r -> ws.updateLead("anika", set, key, r));
+            assertEquals(version + 1, saved.getInt("version"));
+            assertEquals("sd-04", saved.getString("avatarId"));
+            assertEquals(version + 1, request(r -> ws.updateLead("anika", set, key, r)).getInt("version"));
+            DemoWorkspace reopened = new DemoWorkspace(c, c.getSharedPreferences(file, Context.MODE_PRIVATE));
+            assertEquals("sd-04", request(r -> reopened.lead("anika", r)).getString("avatarId"));
+            assertTrue(request(r -> reopened.lead("ravi", r)).isNull("avatarId"));
+            try {
+                request(r -> ws.updateLead("anika", set, UUID.randomUUID().toString(), r));
+                fail("Stale version accepted");
+            } catch (ApiError stale) { assertEquals(409, stale.status); }
+            JSONObject bad = new JSONObject().put("avatarId", "https://example.invalid/").put("expectedVersion", version + 1);
+            try {
+                request(r -> ws.updateLead("anika", bad, UUID.randomUUID().toString(), r));
+                fail("External URL accepted");
+            } catch (ApiError badKey) { assertEquals(400, badKey.status); }
+            JSONObject reset = new JSONObject().put("avatarId", JSONObject.NULL).put("expectedVersion", version + 1);
+            JSONObject after = request(r -> ws.updateLead("anika", reset, UUID.randomUUID().toString(), r));
+            assertTrue(after.isNull("avatarId"));
+            assertEquals(version + 2, after.getInt("version"));
+            assertEquals(before.getString("name"), after.getString("name"));
+        } finally { c.deleteSharedPreferences(file); }
+    }
+
     @Test public void dashboardTracksCallsAndPendingTasksAcrossDemoWrites() throws Exception {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         String file = "qa-dashboard-" + UUID.randomUUID();

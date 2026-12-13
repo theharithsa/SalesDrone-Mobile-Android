@@ -63,3 +63,9 @@ Keep a pending attempt’s key and body stable after an uncertain write. A retry
 2. **Verify live saves.** Use the dialer return form, share target and manual comment flow. Verify that one approved save yields one timeline entry on the web, even after a dropped response. Check cancel, stale version, restricted outreach and denied access with separate test accounts.
 3. **Evaluate enterprise call history.** Confirm distribution, eligibility, scope and retention with the product owner. If structured event time or cross-device source deduplication becomes necessary, design a versioned extension to the activity schema and define retry, deletion and migration behavior before shipping it.
 4. **Pilot the wider app.** Test on physical Android phones and a large screen, including TalkBack, system back, large text and reduced motion. Compare API authorization and lead visibility across Android, web and iOS. Validate consent-controlled Dynatrace signals against backend spans during the live pilot.
+
+## Shared lead icons in 1.6.0
+
+An authorized lead detail advertises icon editing with an explicit `avatarId` key. A null value selects the default. Missing keys leave editing unavailable. On an active lead, members with edit access can send an allowed catalog ID from `sd-01` through `sd-25`, or JSON null, using the existing lead PATCH with `expectedVersion` and one idempotency key per save. Omission preserves the current choice.
+
+The app reads the pinned catalog locally, renders bundled previews immediately and downloads verified artwork from the catalog's Firebase Storage links without CRM credentials. Automatic icons use the exact lead ID and Java floor modulo 25 of its string hash. Google account photos remain separate. The existing workspace revision check refreshes shared selections after a change.

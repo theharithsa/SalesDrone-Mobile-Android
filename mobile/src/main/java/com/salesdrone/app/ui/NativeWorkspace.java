@@ -127,12 +127,18 @@ public final class NativeWorkspace {
                         case TEAM -> reports.team();
                         case LEAD_TOOLS -> leads.open();
                         case IMPORTS -> imports.home();
-                        case EMAIL -> mail.inbox();
+                        case EMAIL -> mail.open();
                         case HYGIENE -> research.hygiene();
                         case ASSISTANT -> research.assistant();
                         default -> admin.open();
                     }
                 });
+    }
+
+    void resetTo(Runnable render) {
+        pages.clear();
+        offsets.clear();
+        push(render);
     }
 
     void push(Runnable render) {
@@ -191,15 +197,32 @@ public final class NativeWorkspace {
     }
 
     void show(String title) {
+        show(title, false);
+    }
+
+    void submitInBar(String action, Runnable submit) {
+        var button = w.button(action, true, submit);
+        w.pad(button, 20, 8, 20, 8);
+        bar.addView(button);
+    }
+
+    void show(String title, boolean editing) {
         page++;
+        if (bar.getChildCount() > 2) bar.removeViews(2, bar.getChildCount() - 2);
+        crumb.setTextColor(editing ? w.ink : w.muted);
         dirty = false;
         content.removeAllViews();
         progress.setVisibility(View.INVISIBLE);
         if (travel != 0) scroll.scrollTo(0, 0);
-        crumb.setText(
-                host.isReview() ? "Review workspace · On this device" : pages.size() > 1 ? host.tool.title : (host.demo ? "Demo workspace" : "SalesDrone"));
-        var heading = w.heading(title);
-        w.add(content, heading, 8);
+        String location = host.isReview() ? "Review workspace · On this device"
+                : pages.size() > 1 ? host.tool.title : (host.demo ? "Demo workspace" : "SalesDrone");
+        crumb.setText(editing ? title : location);
+        if (editing) {
+            if (host.isReview()) detail(location);
+        } else {
+            var heading = w.heading(title);
+            w.add(content, heading, 8);
+        }
         if (travel != 0) {
             content.animate().cancel();
             if (ValueAnimator.areAnimatorsEnabled()) {
@@ -246,9 +269,14 @@ public final class NativeWorkspace {
     }
 
     void row(String title, String subtitle, Runnable click) {
+        leadRow(null, null, title, subtitle, click);
+    }
+
+    void leadRow(String leadId, String avatarId, String title, String subtitle, Runnable click) {
         LinearLayout line = w.row();
         w.pad(line, 14, 10, 12, 10);
         line.setMinimumHeight(w.dp(56));
+        w.avatars.addTo(line, leadId, avatarId, 40);
         var labels = w.column();
         labels.addView(w.text(title, 16, w.ink, true));
         if (subtitle != null && !subtitle.isBlank())
@@ -511,7 +539,8 @@ public final class NativeWorkspace {
     }
 
     void lead(JSONObject l) {
-        row(
+        leadRow(
+                s(l, "id"), s(l, "avatarId"),
                 first(l, "name", "company", "id"),
                 join(s(l, "company"), s(l, "stage"), s(l, "phone")),
                 () -> host.jump("lead", s(l, "id")));

@@ -7,7 +7,7 @@ import {createRequire} from 'node:module';
 const here=path.dirname(fileURLToPath(import.meta.url));
 const require=createRequire(import.meta.url);
 const parent=process.argv[2];
-const revision='e514979f37d3a0b85568a6ffbef7199d4ee5895d';
+const revision='ed9ba0aa376b1bd3a1ba6e644399a1f28c6fa34c';
 if (!parent || execFileSync('git',['-C',parent,'rev-parse','HEAD'],{encoding:'utf8'}).trim()!==revision)
   throw Error('Pass a SalesDrone checkout at '+revision+' with dependencies from npm ci.');
 const upstream=path.join(path.resolve(parent),'functions/src');

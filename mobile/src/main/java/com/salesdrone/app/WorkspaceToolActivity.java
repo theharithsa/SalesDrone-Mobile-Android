@@ -223,6 +223,17 @@ public final class WorkspaceToolActivity extends ComponentActivity {
         return demo || access == null || access.optBoolean(key, true);
     }
 
+    public void mailRecipient(String id, Consumer<JSONObject> loaded) {
+        if (!active() || tool != WorkspaceTool.EMAIL || !tool.available(profile, demo)) return;
+        data().lead(id, guard(lead -> {
+            if (lead.optBoolean("archived") || lead.optBoolean("doNotContact") || lead.optBoolean("needsReview")) {
+                ui.accessError("Contact details must be reviewed before sending email.");
+                return;
+            }
+            loaded.accept(lead);
+        }, ui::accessError));
+    }
+
     private WorkspaceApi data() {
         return demo ? sample : api;
     }

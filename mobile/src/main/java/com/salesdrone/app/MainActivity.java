@@ -47,6 +47,8 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override
     protected void onCreate(Bundle saved) {
         SplashScreen.installSplashScreen(this);
+        // Create the window on the UI thread before lifecycle callbacks let Session Replay inspect it.
+        getWindow().getDecorView();
         super.onCreate(saved);
         mode = getSharedPreferences("workspace-mode", MODE_PRIVATE);
         live = ((SalesDroneApplication) getApplication()).liveSession();
@@ -89,7 +91,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     public void appearance(boolean useDark) {
         if (dark != useDark) setTheme(useDark ? R.style.SalesDroneDarkTheme : R.style.SalesDroneTheme);
         dark = useDark;
-        int surface = useDark ? Color.rgb(18, 27, 39) : Color.WHITE;
+        int surface = useDark ? Color.rgb(17, 21, 29) : Color.WHITE;
         if (frame != null)
             frame.setBackgroundColor(surface);
         getWindow().setNavigationBarContrastEnforced(false);getWindow().setStatusBarContrastEnforced(false);
@@ -137,6 +139,11 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     @Override public void openLeadTool(String id, String section, boolean dark) {
         startActivityForResult(new Intent(this, WorkspaceToolActivity.class).putExtra("tool", WorkspaceTool.LEAD_TOOLS.slug)
                 .putExtra("lead",id).putExtra("section",section).putExtra("dark", dark), WORKSPACE_TOOL);
+    }
+    @Override public void openMail(String section, String record, boolean dark) {
+        startActivityForResult(new Intent(this, WorkspaceToolActivity.class)
+                .putExtra("tool", WorkspaceTool.EMAIL.slug).putExtra("section", section)
+                .putExtra("record", record).putExtra("dark", dark), WORKSPACE_TOOL);
     }
     @Override public void openTool(WorkspaceTool tool, boolean dark) {
         startActivityForResult(new Intent(this, WorkspaceToolActivity.class)
@@ -354,6 +361,7 @@ public final class MainActivity extends Activity implements SalesUi.Host {
     }
     @Override
     protected void onDestroy() {
+        if (ui != null) ui.release();
         if (callReview != null)
             callReview.clear();
         super.onDestroy();

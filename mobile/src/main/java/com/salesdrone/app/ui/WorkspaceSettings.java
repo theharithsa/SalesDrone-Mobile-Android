@@ -14,6 +14,8 @@ import android.text.TextWatcher;
 import android.widget.Toast;
 
 import com.salesdrone.app.BuildConfig;
+import com.salesdrone.app.R;
+import com.salesdrone.app.data.WorkspaceTool;
 import com.salesdrone.app.telemetry.ProductAnalytics.Screen;
 import com.salesdrone.app.data.ApiError;
 import com.salesdrone.app.data.Result;
@@ -35,8 +37,8 @@ final class WorkspaceSettings {
     enum Page {
         HOME("Settings", Screen.WORKSPACE), PROFILE("Profile", Screen.SETTINGS_PROFILE),
         APPEARANCE("Appearance & time", Screen.SETTINGS_APPEARANCE), REMINDERS("Automatic reminders", Screen.SETTINGS_REMINDERS),
-        EMAIL("Email preferences", Screen.SETTINGS_EMAIL), POLICY("Workspace controls", Screen.SETTINGS_POLICY),
-        WEB("More workspace settings", Screen.SETTINGS_WEB), ABOUT("About SalesDrone", Screen.SETTINGS_ABOUT);
+        EMAIL("Email preferences", Screen.SETTINGS_EMAIL), POLICY("Reports & lead access", Screen.SETTINGS_POLICY),
+        FEATURES("Feature access", Screen.SETTINGS_POLICY), ABOUT("About SalesDrone", Screen.SETTINGS_ABOUT);
         final String title;
         final Screen screen;
         Page(String title, Screen screen) { this.title = title; this.screen = screen; }
@@ -73,6 +75,7 @@ final class WorkspaceSettings {
 
     void reset() {
         generation++;
+        filter = "";
         page = Page.HOME;
         profile = current = draft = null;
         body = null;
@@ -139,12 +142,14 @@ final class WorkspaceSettings {
         return switch (page) {
             case REMINDERS, APPEARANCE -> SettingsResource.PREFERENCES;
             case EMAIL -> SettingsResource.EMAIL;
-            case POLICY -> SettingsResource.POLICY;
+            case POLICY, FEATURES -> SettingsResource.POLICY;
             default -> null;
         };
     }
 
     void home() { open(Page.HOME); }
+    void profile() { open(Page.PROFILE); }
+    private String filter = "";
 
     void render(LinearLayout target, JSONObject session, AccountAvatar avatar) {
         profile = session;
@@ -160,15 +165,7 @@ final class WorkspaceSettings {
         }
         switch (page) {
             case HOME -> {
-                JSONObject identity = profile.optJSONObject("identity");
-                accountRow(avatar, "Profile", host.isDemo() ? "Demo workspace" : identity.optString("name"), () -> open(Page.PROFILE));
-                row("Appearance & time", "Theme and display time zone", () -> open(Page.APPEARANCE));
-                row("Automatic reminders", "Follow-ups from notes", () -> open(Page.REMINDERS));
-                if (!host.isDemo()) row("Email preferences", "Updates and task digests", () -> open(Page.EMAIL));
-                if (admin()) row("Workspace controls", "Export, assigned leads and feature access", () -> open(Page.POLICY));
-                if (!host.isDemo()) row("More workspace settings", "Devices, archives and workspace tools", () -> open(Page.WEB));
-                row("About SalesDrone", "Android " + BuildConfig.VERSION_NAME, () -> open(Page.ABOUT));
-                row("Privacy & data", "Privacy policy and account deletion", () -> PrivacyScreen.open(w));
+                directory(avatar);
                 diagnostics.run();
                 if (host.isReview()) button("Reset review workspace", () -> new AlertDialog.Builder(w.activity)
                         .setTitle("Erase review records on this device?")
@@ -233,20 +230,12 @@ final class WorkspaceSettings {
                 toggle("Allow report exports", "exportsEnabled", true);
                 toggle("Restrict members to assigned leads", "assignedOnly", true);
                 toggle("Allow member lead exports by default", "memberExportsEnabled", true);
-                toggle("Allow members to use AvinyaIntelligence", "memberIntelligenceEnabled", true);
                 saveButton();
             }
-            case WEB -> {
-                hint("Choose a workspace setting.");
-                toolRow("Notifications & devices", "notifications");
-                toolRow("Archives", "archives");
-                if (admin()) {
-                    toolRow("Field definitions", "fields"); toolRow("Field order", "field-order");
-                    toolRow("Lead page header", "lead-header"); toolRow("Choice lists", "choices");
-                    toolRow("Dashboard insights", "ai"); toolRow("Lead scoring", "scoring"); toolRow("Lead research", "research");
-                    toolRow("People & access", "access"); toolRow("Developer settings", "developer");
-                    toolRow("Workspace email notifications", "email-workspace"); toolRow("Lead data management", "data");
-                }
+            case FEATURES -> {
+                hint("Applies to members of this workspace.");
+                toggle("Allow members to use AvinyaIntelligence", "memberIntelligenceEnabled", true);
+                saveButton();
             }
             case ABOUT -> {
                 row("SalesDrone for Android", BuildConfig.VERSION_NAME + " (" + BuildConfig.VERSION_CODE + ")", null);
@@ -263,13 +252,99 @@ final class WorkspaceSettings {
         }
     }
 
-    private void toolRow(String label, String section) {
-        com.salesdrone.app.data.WorkspaceTool tool = com.salesdrone.app.data.WorkspaceTool.from(section);
-        if (tool != null && tool.available(profile, host.isDemo())) {
-            row(label, "", () -> host.openTool(tool, w.dark));
-            return;
-        }
+    private void directory(AccountAvatar avatar) {
+        var search = w.search("Search settings", filter);
+        w.add(body, search, 15);
+        var results = w.column();
+        w.add(body, results, 0);
+        populate(results, avatar);
+        search.addTextChangedListener(new TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                filter = s.toString();
+                populate(results, avatar);
+            }
+            public void afterTextChanged(Editable s) {}
+        });
+    }
 
+    private void populate(LinearLayout target, AccountAvatar avatar) {
+        target.removeAllViews();
+        var identity = profile.optJSONObject("identity");
+        String name = identity == null ? "" : identity.optString("name");
+        String email = identity == null ? "" : identity.optString("email");
+        String q = filter.trim().toLowerCase(Locale.ROOT);
+        if (("profile account " + name + " " + email).toLowerCase(Locale.ROOT).contains(q)) {
+            var line = w.row();
+            w.clickable(line, w.pale, 18, false, this::profile);
+            w.pad(line, 14, 14, 12, 14);
+            if (avatar != null) line.addView(avatar.view(w, 44), w.dp(44), w.dp(44));
+            var labels = w.column();
+            w.pad(labels, 12, 0, 8, 0);
+            labels.addView(w.text(name.isEmpty() ? "Profile" : name, 16, w.ink, true));
+            w.add(labels, w.text(host.isDemo() ? "Demo workspace" : email, 14, w.muted, false), 4);
+            line.addView(labels, w.grow());
+            if (!w.narrow() && admin()) {
+                var role = w.text("Admin", 12, w.muted, true);
+                role.setBackground(w.surface(w.neutral, 18, false));
+                w.pad(role, 10, 5, 10, 5);
+                line.addView(role, Widgets.WRAP, Widgets.WRAP);
+            }
+            var arrow = w.icon(R.drawable.ui_arrow, w.muted);
+            w.pad(arrow, 8, 0, 0, 0);
+            line.addView(arrow, w.dp(25), w.dp(17));
+            w.add(target, line, 16);
+        }
+        class Section {
+            final String title;
+            boolean printed;
+            Section(String title) { this.title = title; }
+            void entry(int icon, String label, String terms, Runnable action) {
+                if (!(title+" "+label+" "+terms).toLowerCase(Locale.ROOT).contains(q)) return;
+                if (!printed) {
+                    var text = w.text(title.toUpperCase(Locale.getDefault()), 12, w.muted, true);
+                    text.setAccessibilityHeading(true);
+                    text.setLetterSpacing(.045f);
+                    w.add(target, text, 23);
+                    printed = true;
+                }
+                w.add(target, w.item(icon, label, "", action), 0);
+                w.rule(target);
+            }
+            void tool(int icon, WorkspaceTool tool) {
+                if (tool.available(profile, host.isDemo()))
+                    entry(icon, tool.title, tool.slug, () -> host.openTool(tool, w.dark));
+            }
+        }
+        var personal = new Section("Personal");
+        personal.entry(R.drawable.sd_sun, Page.APPEARANCE.title, "theme dark timezone accent font display scale", () -> open(Page.APPEARANCE));
+        personal.tool(R.drawable.sd_bell, WorkspaceTool.DEVICES);
+        if (!host.isDemo()) personal.entry(R.drawable.sd_mail, Page.EMAIL.title, "digest weekly", () -> open(Page.EMAIL));
+        personal.entry(R.drawable.sd_time, Page.REMINDERS.title, "follow-ups", () -> open(Page.REMINDERS));
+        personal.tool(R.drawable.sd_archive, WorkspaceTool.ARCHIVES);
+        if (admin()) {
+            var workspace = new Section("Workspace");
+            workspace.tool(R.drawable.ui_leads, WorkspaceTool.PEOPLE);
+            workspace.entry(R.drawable.sd_file, Page.POLICY.title, "controls reports export assigned", () -> open(Page.POLICY));
+            workspace.tool(R.drawable.sd_mail, WorkspaceTool.WORKSPACE_EMAIL);
+            workspace.tool(R.drawable.sd_code, WorkspaceTool.DEVELOPER);
+            workspace.tool(R.drawable.sd_archive, WorkspaceTool.DATA);
+            var setup = new Section("Lead setup");
+            setup.entry(R.drawable.sd_sliders, Page.FEATURES.title, "intelligence", () -> open(Page.FEATURES));
+            setup.tool(R.drawable.sd_edit, WorkspaceTool.FIELDS);
+            setup.tool(R.drawable.sd_list, WorkspaceTool.FIELD_ORDER);
+            setup.tool(R.drawable.sd_grid, WorkspaceTool.HEADER);
+            setup.tool(R.drawable.sd_check, WorkspaceTool.CHOICES);
+            var insights = new Section("Intelligence");
+            insights.tool(R.drawable.sd_chart, WorkspaceTool.INSIGHTS);
+            insights.tool(R.drawable.sd_gauge, WorkspaceTool.SCORING);
+            insights.tool(R.drawable.sd_search, WorkspaceTool.RESEARCH);
+        }
+        var about = new Section("About");
+        about.entry(R.drawable.sd_grid, Page.ABOUT.title, "version", () -> open(Page.ABOUT));
+        about.entry(R.drawable.sd_shield, "Privacy & data", "policy deletion diagnostics", () -> PrivacyScreen.open(w));
+        if (target.getChildCount() == 0)
+            w.add(target, w.text("No matching settings.", 15, w.muted, false), 18);
     }
 
     String appearance(JSONObject preferences) {
@@ -456,14 +531,9 @@ final class WorkspaceSettings {
         w.add(body, line, 6);
     }
     private void row(String title, String value, Runnable action) {
-        LinearLayout box = w.column();
-        w.pad(box, 4, 10, 4, 10);
-        box.setGravity(Gravity.CENTER_VERTICAL);
-        box.setMinimumHeight(w.dp(56));
-        if (action != null) w.clickable(box, w.paper, 10, false, action);
+        LinearLayout box = w.item(0, title, value, action);
         box.setEnabled(!saving);
-        box.addView(w.text(title, 16, w.ink, true));
-        if (!value.isEmpty()) box.addView(w.text(value, 14, w.muted, false));
+        w.rule(body);
         w.add(body, box, 2);
     }
     private void hint(String value) { w.add(body, w.text(value, 15, w.muted, false), 10); }

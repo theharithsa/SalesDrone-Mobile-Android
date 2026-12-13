@@ -296,7 +296,8 @@ final class WorkspaceResearch {
         }
         for (var src : objs(a, "sources")) {
             String lead = first(src, "leadId", "id");
-            screen.row(
+            screen.leadRow(
+                    lead, s(src, "avatarId"),
                     first(src, "name", "label"),
                     s(src, "text"),
                     lead.isEmpty() ? null : () -> screen.host.jump("lead", lead));
@@ -316,7 +317,8 @@ final class WorkspaceResearch {
                                                 "No matching results.",
                                                 r -> {
                                                     if (!s(r, "leadId").isEmpty())
-                                                        screen.row(
+                                                        screen.leadRow(
+                                                                s(r, "leadId"), s(r, "avatarId"),
                                                                 first(r, "title", "name", "notes"),
                                                                 s(r, "company"),
                                                                 () ->

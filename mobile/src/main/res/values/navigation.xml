@@ -1,6 +1,7 @@
 <resources>
     <string name="nav_today">Today</string>
     <string name="nav_leads">Leads</string>
-    <string name="nav_review">Review</string>
+    <string name="nav_emails">Emails</string>
     <string name="nav_tasks">Tasks</string>
+    <string name="nav_settings">Settings</string>
 </resources>

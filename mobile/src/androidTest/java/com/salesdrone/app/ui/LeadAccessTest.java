@@ -109,6 +109,7 @@ public class LeadAccessTest {
                 .put("member", new JSONObject().put("active", true).put("capabilities", new JSONArray()
                         .put("leads:read").put("leads:edit").put("activities:write")));
         AtomicReference<Result<JSONObject>> recheck = new AtomicReference<>();
+        AtomicReference<Result<JSONObject>> activities = new AtomicReference<>();
         AtomicInteger parentReads = new AtomicInteger(), relatedReads = new AtomicInteger();
         WorkspaceApi api = (WorkspaceApi) Proxy.newProxyInstance(WorkspaceApi.class.getClassLoader(), new Class[]{WorkspaceApi.class}, (self, method, args) -> {
             if (method.getName().equals("dataVersion")) return 1L;
@@ -116,7 +117,11 @@ public class LeadAccessTest {
             switch (method.getName()) {
                 case "leads" -> callback.success(page);
                 case "lead" -> { if (parentReads.incrementAndGet() == 1) callback.success(lead); else recheck.set(callback); }
-                case "leadCollection" -> { relatedReads.incrementAndGet(); callback.failure(new ApiError(404, "NOT_FOUND", "Collection denied")); }
+                case "leadCollection" -> {
+                    relatedReads.incrementAndGet();
+                    assertEquals(WorkspaceApi.LeadCollection.ACTIVITY, args[1]);
+                    activities.set(callback);
+                }
                 default -> callback.success(new JSONObject());
             }
             return null;
@@ -133,7 +138,11 @@ public class LeadAccessTest {
             runner.waitForIdleSync();
             click(activity, NAME);
             assertPresent(activity, "Lead actions", true);
-            click(activity, "Lead activity");
+            // Activity is now the initial panel. Revoke access while that first page is loading.
+            assertPresent(activity, "Lead Activity", true);
+            assertNotNull(activities.get());
+            runner.runOnMainSync(() -> activities.get().failure(new ApiError(404, "NOT_FOUND", "Collection denied")));
+            runner.waitForIdleSync();
             assertEquals(2, parentReads.get());
             assertEquals(1, relatedReads.get());
             assertNotNull(recheck.get());

@@ -28,9 +28,14 @@ Google Play manages the app-signing keys for `com.salesdrone.app`. Firebase App 
 
 ## Rep workflows
 
+The icon-only navigation opens Today, Leads, Emails, Tasks and Settings. It becomes a side rail on wide screens. Screen readers announce each destination.
+
 - **Today** brings together callbacks, open tasks and recent leads. Open **Workspace tools** for pipeline reports, the lead worksheet, Team, Lead Hygiene, Lead Assistant, workspace Email and enquiry imports. The list follows the member’s permissions.
-- **Leads** includes configured contact and qualification fields, stage history, calls and comments. Lead tools cover files, scoring, assignments, corrections and archiving. The worksheet adds filtered export and batch edits.
-- **Review** accepts text a rep explicitly shares from another app. Choose a lead, edit the comment, and save it to the timeline.
+- **Leads** opens on Activity. Use Details, Tasks and Files to switch views. Call, Email, Note and Task actions reflect contact restrictions and your permissions.
+- **Lead icons** are shared across the workspace. On an editable lead, tap the pencil beside the icon to choose one of 25 designs or **Use default**. The app keeps a bundled preview for offline use. It saves only the catalog ID through the [versioned lead API](https://github.com/theharithsa/SalesDrone/blob/ed9ba0aa376b1bd3a1ba6e644399a1f28c6fa34c/docs/LEAD-AVATARS.md). Older servers that omit the field show automatic icons.
+- **Emails** lists conversations, unread mail, sent messages and, for admins, unlinked threads. Search filters the pages already loaded. Email access depends on the workspace.
+- **Settings** lets you search the preferences and administration tools available to your role. The worksheet adds filtered export and batch edits.
+- **Review activity** on Today accepts text a rep explicitly shares from another app. Choose a lead, edit the comment, and save it to the timeline.
 - **Tasks** supports creating, editing, rescheduling, completing, reopening and deleting eligible personal or lead-linked work.
 - **Log a call** from a lead, or open the system dialer and record the outcome on return. The rep supplies the outcome.
 
@@ -70,7 +75,7 @@ A dash indicates an empty field in Play Console. The Android CLI matched build 7
 
 The workspace uses Android views, native dialogs and the system document picker. Reports, the worksheet, lead administration, Email, imports and settings share the current rep’s authenticated session. Gradle packages the Java and Kotlin sources, Android resources and the review workspace's CRM rules.
 
-The packaged review rules are built from [SalesDrone at e514979](https://github.com/theharithsa/SalesDrone/tree/e514979f37d3a0b85568a6ffbef7199d4ee5895d). To regenerate them, run `npm ci` in a clean checkout of that revision, then run the following in the Android repository.
+The packaged review rules are built from [SalesDrone at ed9ba0a](https://github.com/theharithsa/SalesDrone/tree/ed9ba0aa376b1bd3a1ba6e644399a1f28c6fa34c). To regenerate them, run `npm ci` in a clean checkout of that revision, then run the following in the Android repository.
 
 ```sh
 npm ci --prefix review-workspace

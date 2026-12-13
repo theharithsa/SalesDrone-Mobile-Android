@@ -284,7 +284,8 @@ final class WorkspaceAdmin {
                 "/archived-leads?limit=25",
                 "No archived leads.",
                 l -> {
-                    screen.row(
+                    screen.leadRow(
+                            s(l, "id"), s(l, "avatarId"),
                             first(l, "name", "company"),
                             join(
                                     s(l, "company"),
