@@ -21,6 +21,8 @@ For an authorized rollout, verify backend readiness, version code, bundle hash, 
 
 ## Verify merge requirements
 
-Use a pull request for every change to `main`, including dependency and release updates. Update the affected skill instructions, run `python3 scripts/check_skills.py --staged` before committing and confirm that both `check-skills` and `GitGuardian Security Checks` pass on the latest revision. Bring the branch up to date if GitHub reports it behind.
+Use a pull request for every change to `main`, including dependency and release updates. Update the affected skill instructions, run `python3 scripts/check_skills.py --staged` before committing and confirm that `check-skills`, `GitGuardian Security Checks`, `Android build`, `Android lint`, `Android unit tests` and `Android flow tests` pass on the latest revision. Bring the branch up to date if GitHub reports it behind.
 
 When changing CI, compare the required contexts and their GitHub App IDs with actual PR runs. Register new PR checks in branch protection before relying on them. Keep enforcement enabled for admins. Verify that a catalog-only edit fails and that a relevant instruction change passes. Pages deployment runs after merge.
+
+Run [Android verification](../../.github/workflows/android.yml) on every PR, including documentation and dependencies. Use JDK 17, platform 37.0 and build tools 36.0.0. Build both the debug APK and the optimized unsigned release AAB without a production Firebase file or signing secrets. Run release lint and `:mobile:testCrmDebugUnitTest` separately. Check actual artifacts and reports with [the output validator](../../scripts/check_android_results.py). Missing suites, skips or absent outputs must fail even when Gradle exits successfully. Keep release signing and Play access outside these jobs.
