@@ -32,7 +32,9 @@ jobs:
         with:
           cache-read-only: true
       - name: Install Android SDK packages
-        run: sdkmanager 'platforms;android-37.0' 'build-tools;36.0.0' 'platform-tools'
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37.0 build-tools;36.0.0 platform-tools'
       - name: Compile debug APK and optimized unsigned release bundle
         if: matrix.check == 'build'
         run: ./gradlew :mobile:assembleCrmDebug :mobile:bundleCrmRelease --stacktrace
