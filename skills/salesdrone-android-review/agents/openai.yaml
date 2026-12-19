@@ -1,0 +1,4 @@
+interface:
+  display_name: "SalesDrone Android \u00b7 Review workspace"
+  short_description: "Maintain the isolated Android reviewer workspace"
+  default_prompt: "Use $salesdrone-android-review to rebuild the reviewer service and test a local lead edit across restart."

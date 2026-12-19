@@ -1,0 +1,4 @@
+interface:
+  display_name: "SalesDrone Android \u00b7 API and cache"
+  short_description: "Change SalesDrone Android workspace API calls"
+  default_prompt: "Use $salesdrone-android-data to check a lead update for stale writes and cache invalidation."

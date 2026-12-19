@@ -1,0 +1,4 @@
+interface:
+  display_name: "SalesDrone Android \u00b7 Native UI"
+  short_description: "Build and test SalesDrone Android screens"
+  default_prompt: "Use $salesdrone-android-native-ui to check a native lead screen change and verify avatar persistence."
