@@ -29,7 +29,10 @@ public class WorkspaceScreenTest {
     private Activity screen;
 
     @Before
-    public void enterDemo() {
+    public void enterDemo() throws Exception {
+        device.wakeUp();
+        device.executeShellCommand("wm dismiss-keyguard");
+        device.waitForIdle();
         hadPreference = mode.contains("demo");
         previousDemo = mode.getBoolean("demo", false);
         mode.edit().putBoolean("demo", true).commit();
@@ -41,6 +44,10 @@ public class WorkspaceScreenTest {
                         new Intent(context, WorkspaceToolActivity.class)
                                 .putExtra("tool", tool)
                                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+    }
+
+    private String foreground() {
+        return "Expected SalesDrone in foreground. Active package: " + device.getCurrentPackageName();
     }
 
     @After
@@ -58,7 +65,7 @@ public class WorkspaceScreenTest {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
         String pkg = context.getPackageName();
         UiObject2 leads = device.wait(Until.findObject(By.res(pkg, "nav_leads")), 15000);
-        assertNotNull(leads);
+        assertNotNull(foreground(), leads);
         device.waitForIdle();
         android.graphics.Rect first = null;
         for (String id : new String[] {"today", "leads", "emails", "tasks", "settings"}) {
@@ -97,7 +104,7 @@ public class WorkspaceScreenTest {
     @Test
     public void worksheetLoadsPartialFieldConfigurationAndBackClosesTheFilter() {
         open("worksheet");
-        assertTrue(device.wait(Until.hasObject(By.text("Lead worksheet")), 15000));
+        assertTrue(foreground(), device.wait(Until.hasObject(By.text("Lead worksheet")), 15000));
         UiObject2 filters = device.findObject(By.desc("Filter leads"));
         if (filters == null) filters = device.findObject(By.text("Filter leads"));
         assertNotNull(filters);
@@ -112,7 +119,7 @@ public class WorkspaceScreenTest {
     public void demoImportOffersTheLocalWorkbookPicker() {
         open("imports");
         UiObject2 choose = device.wait(Until.findObject(By.text("Choose a workbook")), 15000);
-        assertNotNull(choose);
+        assertNotNull(foreground(), choose);
         assertTrue(choose.isEnabled());
         choose.click();
         assertTrue(device.wait(Until.gone(By.text("Imports & history")), 5000));
@@ -129,7 +136,7 @@ public class WorkspaceScreenTest {
                                     .putExtra("tool", "worksheet")
                                     .putExtra("dark", dark)
                                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
-            assertTrue(device.wait(Until.hasObject(By.text("Filter leads")), 12000));
+            assertTrue(foreground(), device.wait(Until.hasObject(By.text("Filter leads")), 12000));
             assertTrue(
                     device.hasObject(By.clazz(android.widget.Button.class).text("Filter leads")));
             assertFalse(device.hasObject(By.clazz("android.webkit.WebView")));

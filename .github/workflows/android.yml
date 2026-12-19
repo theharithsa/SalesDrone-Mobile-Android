@@ -1,0 +1,82 @@
+name: Android verification
+
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Android ${{ matrix.check }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [build, lint, unit tests, flow tests]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Install Android SDK packages
+        uses: android-actions/setup-android@v4
+        with:
+          packages: 'platforms;android-37.0 build-tools;36.0.0 platform-tools'
+      - name: Compile debug APK and optimized unsigned release bundle
+        if: matrix.check == 'build'
+        run: ./gradlew :mobile:assembleCrmDebug :mobile:bundleCrmRelease --stacktrace
+      - name: Run release lint
+        if: matrix.check == 'lint'
+        run: ./gradlew :mobile:lintCrmRelease --stacktrace
+      - name: Run JVM tests
+        if: matrix.check == 'unit tests'
+        run: ./gradlew :mobile:testCrmDebugUnitTest --stacktrace
+      - name: Build test packages before booting the emulator
+        if: matrix.check == 'flow tests'
+        run: ./gradlew :mobile:assembleCrmDebug :mobile:assembleCrmDebugAndroidTest
+      - name: Enable emulator acceleration
+        if: matrix.check == 'flow tests'
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run isolated workspace and native navigation flows
+        if: matrix.check == 'flow tests'
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          profile: pixel_6
+          disable-animations: true
+          script: |
+            adb shell svc power stayon true
+            adb shell settings put system screen_off_timeout 1800000
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            adb shell input keyevent KEYCODE_HOME
+            ./gradlew :mobile:connectedCrmDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.salesdrone.app.WorkspaceTest,com.salesdrone.app.WorkspaceScreenTest,com.salesdrone.app.data.ReviewWorkspaceTest --stacktrace
+      - name: Verify expected outputs
+        run: python3 scripts/check_android_results.py "${{ matrix.check }}"
+      - name: Save diagnostic reports
+        if: always() && matrix.check != 'build'
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-${{ matrix.check }}
+          retention-days: 7
+          path: |
+            mobile/build/reports/lint-results-crmRelease.*
+            mobile/build/test-results/**/*.xml
+            mobile/build/outputs/androidTest-results/**/*.xml

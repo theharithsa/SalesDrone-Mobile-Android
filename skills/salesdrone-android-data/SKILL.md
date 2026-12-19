@@ -13,3 +13,5 @@ Start with [the API mapping](../../docs/product-and-api.md), then `data/Workspac
 - Test the foreground `workspaceRevision` check, fallback when missing, pending forms, explicit refresh, incoming reminders, successful and uncertain writes, and sign-out during an in-flight read. Results from the old session must never populate a new one.
 
 Exercise `SalesDroneApiTest` and relevant workspace tests. For authorized live QA, use a uniquely named synthetic lead, archive it after testing and verify both the archive and zero active matches.
+
+Run `:mobile:testCrmDebugUnitTest` for lead creation. Keep the JVM JSON dependency test-only. Cover formatted numbers, digit limits, malformed input, date validity and the exact client-owned fields. Confirm error codes separately for missing phone and invalid date.

@@ -11,3 +11,7 @@ Start in `ui/SalesUi.java` for routing and capabilities. Follow `NativeShell`, `
 - Open a lead on Activity. Check Details, Tasks and Files and the alignment of Call, Email, Note and Task with missing contact data and limited permissions. Verify that a draft survives navigation and refresh where supported.
 - Trace icons from `data/LeadIcons.java` to `ui/LeadAvatar.java`. Match the 25 catalog IDs, labels, image hashes and Firebase Storage links across clients. Keep bundled previews usable offline. The stable ID range is `sd-01` through `sd-25`. Verify defaults against [shared fixtures](../../docs/lead-avatars/fixtures.json).
 - In the picker, verify the exact selected ID by reopening the record. Pine pullover is 7, Blue cap is 17. Distinguish saved sync after reopening from automatic refresh on an open screen. Check reset, denied edits and process restart with `LeadAvatarTest`, `LeadAccessTest` and an isolated workspace.
+
+Reproduce PR navigation failures with `WorkspaceScreenTest` on the API 35 Pixel 6 emulator, animations off. Check native lead actions, modal back behavior, workbook picker return and both themes. Preserve the required flow suite when renaming screens or tests.
+
+If every first-screen selector times out, verify the foreground package and emulator wake state before changing selectors. Wake the isolated device and dismiss its non-secure keyguard before each UI test.
