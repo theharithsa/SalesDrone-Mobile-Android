@@ -28,3 +28,5 @@ When changing CI, compare the required contexts and their GitHub App IDs with ac
 Run [Android verification](../../.github/workflows/android.yml) on every PR, including documentation and dependencies. Use JDK 17, platform 37.0 and build tools 36.0.0. Build both the debug APK and the optimized unsigned release AAB without a production Firebase file or signing secrets. Run release lint and `:mobile:testCrmDebugUnitTest` separately. Check actual artifacts and reports with [the output validator](../../scripts/check_android_results.py). Missing suites, skips or absent outputs must fail even when Gradle exits successfully. Keep release signing and Play access outside these jobs.
 
 Bootstrap the SDK with setup-android on a clean hosted runner. Verify package installation before Gradle starts. A runner can have an Android SDK directory while `sdkmanager` is absent from PATH.
+
+Compile debug and instrumentation packages before booting the ephemeral CI emulator. Keep its screen on through installation and UI automation. Never change the power or lock settings of a personal device for this job.

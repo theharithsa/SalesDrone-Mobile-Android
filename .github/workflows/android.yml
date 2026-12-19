@@ -44,6 +44,9 @@ jobs:
       - name: Run JVM tests
         if: matrix.check == 'unit tests'
         run: ./gradlew :mobile:testCrmDebugUnitTest --stacktrace
+      - name: Build test packages before booting the emulator
+        if: matrix.check == 'flow tests'
+        run: ./gradlew :mobile:assembleCrmDebug :mobile:assembleCrmDebugAndroidTest
       - name: Enable emulator acceleration
         if: matrix.check == 'flow tests'
         run: |
@@ -58,7 +61,13 @@ jobs:
           arch: x86_64
           profile: pixel_6
           disable-animations: true
-          script: ./gradlew :mobile:connectedCrmDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.salesdrone.app.WorkspaceTest,com.salesdrone.app.WorkspaceScreenTest,com.salesdrone.app.data.ReviewWorkspaceTest --stacktrace
+          script: |
+            adb shell svc power stayon true
+            adb shell settings put system screen_off_timeout 1800000
+            adb shell input keyevent KEYCODE_WAKEUP
+            adb shell wm dismiss-keyguard
+            adb shell input keyevent KEYCODE_HOME
+            ./gradlew :mobile:connectedCrmDebugAndroidTest -Pandroid.testInstrumentationRunnerArguments.class=com.salesdrone.app.WorkspaceTest,com.salesdrone.app.WorkspaceScreenTest,com.salesdrone.app.data.ReviewWorkspaceTest --stacktrace
       - name: Verify expected outputs
         run: python3 scripts/check_android_results.py "${{ matrix.check }}"
       - name: Save diagnostic reports
