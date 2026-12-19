@@ -1,5 +1,7 @@
 # SalesDrone for Android
 
+[Android skills](skills/README.md) · [Contributor instructions](AGENTS.md)
+
 SalesDrone gives a rep access to their workspace leads, callbacks, tasks and conversation history. The native Android app uses the same authenticated API as [SalesDrone CRM](https://github.com/theharithsa/SalesDrone) and the [iOS app](https://github.com/theharithsa/SalesDrone-Mobile-iOS).
 
 [Watch a comment save, reopen and local email reply in 53 seconds](design/android/SalesDrone-1.3.1-review-workspace.mp4) · [Full native walkthrough](design/android/SalesDrone-1.3-native-review.mp4) · [Compare Android with the web app](docs/web-android-parity.md)

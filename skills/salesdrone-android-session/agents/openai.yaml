@@ -1,0 +1,4 @@
+interface:
+  display_name: "SalesDrone Android \u00b7 Sign-in and App Check"
+  short_description: "Diagnose SalesDrone Android sign-in"
+  default_prompt: "Use $salesdrone-android-session to trace a device verification failure on a Play beta build."

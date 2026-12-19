@@ -1,0 +1,4 @@
+interface:
+  display_name: "SalesDrone Android \u00b7 Observability"
+  short_description: "Maintain SalesDrone Android Dynatrace"
+  default_prompt: "Use $salesdrone-android-observability to verify login and API event coverage without exposing customer data."

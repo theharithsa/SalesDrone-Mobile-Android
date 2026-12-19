@@ -1,0 +1,4 @@
+interface:
+  display_name: "SalesDrone Android \u00b7 Build and release"
+  short_description: "SalesDrone Android PR checks, builds and releases"
+  default_prompt: "Use $salesdrone-android-release to verify Android compatibility and prepare a Play testing release."
